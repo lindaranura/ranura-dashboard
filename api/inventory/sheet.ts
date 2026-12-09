@@ -1,4 +1,4 @@
-import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json';
+import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json' with { type: 'json' };
 
 const SWIMWEAR_ID = '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
 const HIJAB_ID = '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';

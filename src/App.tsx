@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { 
   Bell, Clock, HelpCircle, Database, ArrowRight, Sparkles, RefreshCw, X, LogOut, LogIn, User, ChevronDown 
 } from 'lucide-react';
@@ -30,17 +30,18 @@ import {
   INITIAL_CALENDAR_POSTS
 } from './data/mockData';
 
-// Components
+// Components — Sidebar dimuat statis (kerangka aplikasi);
+// kesembilan modul tab dimuat malas (lazy) agar bundle awal lebih kecil.
 import Sidebar from './components/Sidebar';
-import Beranda from './components/Beranda';
-import DashboardOverview from './components/DashboardOverview';
-import OrderMaster from './components/OrderMaster';
-import Integrations from './components/Integrations';
-import InventoryManager from './components/InventoryManager';
-import FinanceCenter from './components/FinanceCenter';
-import StoreChatAssistant from './components/StoreChatAssistant';
-import WorkspaceHub from './components/WorkspaceHub';
-import MediaCenter from './components/MediaCenter';
+const Beranda = lazy(() => import('./components/Beranda'));
+const DashboardOverview = lazy(() => import('./components/DashboardOverview'));
+const OrderMaster = lazy(() => import('./components/OrderMaster'));
+const Integrations = lazy(() => import('./components/Integrations'));
+const InventoryManager = lazy(() => import('./components/InventoryManager'));
+const FinanceCenter = lazy(() => import('./components/FinanceCenter'));
+const StoreChatAssistant = lazy(() => import('./components/StoreChatAssistant'));
+const WorkspaceHub = lazy(() => import('./components/WorkspaceHub'));
+const MediaCenter = lazy(() => import('./components/MediaCenter'));
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('beranda');
@@ -516,6 +517,12 @@ export default function App() {
         </AnimatePresence>
 
         <main id="main-subview-frame" className="flex-1 overflow-hidden relative flex flex-col">
+          <Suspense fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-500">
+              <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
+              <p className="text-xs font-semibold">Memuat halaman…</p>
+            </div>
+          }>
           {activeTab === 'beranda' && (
             <Beranda 
               orders={orders} 
@@ -536,12 +543,13 @@ export default function App() {
           {activeTab === 'chat' && <StoreChatAssistant threads={chatThreads} setThreads={setChatThreads} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} />}
           {activeTab === 'workspace' && <WorkspaceHub onAddLog={addLog} />}
           {activeTab === 'mediacenter' && (
-            <MediaCenter 
+            <MediaCenter
               onAddLog={addLog}
               calendarPosts={calendarPosts}
               setCalendarPosts={setCalendarPosts}
             />
           )}
+          </Suspense>
         </main>
       </div>
     </div>
