@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import React, { useState, useEffect } from 'react';
 import { 
   Trash2, Edit, RefreshCw, X, CheckCircle, Truck, PackageSearch,
@@ -26,6 +25,9 @@ export default function OrderMaster({
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
+        // xlsx dimuat dinamis hanya saat pengguna mengunggah file,
+        // agar tidak membebani bundle awal aplikasi.
+        const XLSX = await import('xlsx');
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const wsname = wb.SheetNames[0];
