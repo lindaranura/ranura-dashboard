@@ -5,10 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch server.ts",
-    "dev:bot": "tsx watch bot.ts",
-    "dev:all": "npx concurrently \"npm run dev\" \"npm run dev:bot\"",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild bot.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/bot.cjs",
-    "start": "npx concurrently \"node dist/server.cjs\" \"node dist/bot.cjs\"",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "start": "node dist/server.cjs",
     "services:start": "pm2 start ecosystem.config.cjs",
     "services:stop": "pm2 stop ecosystem.config.cjs",
     "services:restart": "pm2 restart ecosystem.config.cjs",
