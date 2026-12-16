@@ -20,7 +20,6 @@ import {
 } from './types';
 import { 
   INITIAL_INTEGRATIONS, 
-  INITIAL_ORDERS, 
   INITIAL_LOGS, 
   INITIAL_PRODUCTION,
   INITIAL_CHAT_THREADS,
@@ -101,7 +100,9 @@ export default function App() {
     return [newOrderSheet]; 
   });
   const [configs, setConfigs] = useState<IntegrationConfig[]>(() => { const saved = localStorage.getItem('apex_configs'); return saved ? JSON.parse(saved) : INITIAL_INTEGRATIONS; });
-  const [orders, setOrders] = useState<Order[]>(() => { const saved = localStorage.getItem('apex_orders'); return saved ? JSON.parse(saved) : INITIAL_ORDERS; });
+  // apex_orders_v2: kunci lama (apex_orders) berisi pesanan awal contoh + akumulasi
+  // gabungan lama yang tidak pernah terhapus, jadi sengaja tidak dibaca lagi.
+  const [orders, setOrders] = useState<Order[]>(() => { const saved = localStorage.getItem('apex_orders_v2'); return saved ? JSON.parse(saved) : []; });
   const [logs, setLogs] = useState<SyncLog[]>(() => { const saved = localStorage.getItem('apex_logs'); return saved ? JSON.parse(saved) : INITIAL_LOGS; });
   const [inventory, setInventory] = useState<ProductionItem[]>(() => { 
     const saved = localStorage.getItem('apex_inventory'); 
@@ -151,10 +152,13 @@ export default function App() {
         }
         if (response && response.ok) {
           const botOrders = await response.json();
-          if (Array.isArray(botOrders) && botOrders.length > 0) {
+          if (Array.isArray(botOrders)) {
             setOrders(prevOrders => {
               let hasChange = false;
-              const updatedOrders = [...prevOrders];
+              // Server (Sheet) adalah sumber kebenaran: mulai dari pesanan manual
+              // lokal saja (id ord-<timestamp>), bukan seluruh daftar lama, supaya
+              // pesanan contoh/terhapus tidak menempel selamanya di browser.
+              const updatedOrders = prevOrders.filter(o => /^ord-\d+(-\d+)?$/.test(o.id));
 
               
                 const currentDeleted = JSON.parse(localStorage.getItem('apex_deleted_orders') || '[]');
@@ -201,7 +205,7 @@ export default function App() {
                 if (existingIndex === -1) {
                   // Pesanan baru: taruh di paling depan
                   hasChange = true;
-                  updatedOrders.unshift(newMappedOrder);
+                  updatedOrders.push(newMappedOrder);
                 } else {
                   // Pesanan sudah ada: pastikan data diperbarui jika ada perubahan harga, status, dsb
                   const curr = updatedOrders[existingIndex];
@@ -227,7 +231,8 @@ export default function App() {
                 }
               });
 
-              return hasChange ? updatedOrders : prevOrders;
+              // Polling 3 detik: jangan render ulang bila isi server sama persis.
+              return JSON.stringify(updatedOrders) === JSON.stringify(prevOrders) ? prevOrders : updatedOrders;
             });
           }
         }
@@ -240,7 +245,7 @@ export default function App() {
   }, []);
   // =====================================================================
 
-  useEffect(() => { localStorage.setItem('apex_orders', JSON.stringify(orders)); }, [orders]);
+  useEffect(() => { localStorage.setItem('apex_orders_v2', JSON.stringify(orders)); }, [orders]);
     useEffect(() => {
     localStorage.setItem('apex_google_sheets', JSON.stringify(googleSheets));
     const activeSheet = googleSheets.find(s => s.active);
