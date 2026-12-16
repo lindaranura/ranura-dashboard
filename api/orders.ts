@@ -61,7 +61,70 @@ function platformDariPengirim(pengirim: string): string {
 }
 
 // Sel tanggal GViz bisa berupa "Date(2026,11,15,10,30,0)", string tanggal,
-// atau hanya teks terformat (f). Kembalikan ISO string; kosong bila gagal.
+// atau hanya teks terformat (f). Di Sheet pesanan Kolom A juga sering teks
+// Indonesia ("16 Desember 2026", "16/12/2026", "16-12-2026") yang tidak
+// dikenali Date(). Kembalikan ISO string; kosong bila gagal.
+const BULAN_DARI_NAMA: Record<string, number> = {
+  januari: 0, jan: 0,
+  februari: 1, feb: 1,
+  maret: 2, mar: 2,
+  april: 3, apr: 3,
+  mei: 4,
+  juni: 5, jun: 5,
+  juli: 6, jul: 6,
+  agustus: 7, agu: 7, ags: 7,
+  september: 8, sep: 8, sept: 8,
+  oktober: 9, okt: 9,
+  november: 10, nov: 10,
+  desember: 11, des: 11,
+};
+
+// Komponen tanggal Sheet adalah waktu lokal Asia/Jakarta (UTC+7).
+// Tolak komponen yang meluber (mis. 32/13/2026) agar tidak diam-diam
+// bergeser jadi tanggal lain.
+function isoDariKomponen(
+  thn: number, bln: number, tgl: number,
+  jam = 0, mnt = 0, dtk = 0,
+): string {
+  if (bln < 0 || bln > 11 || tgl < 1 || tgl > 31) return '';
+  if (jam > 23 || mnt > 59 || dtk > 59) return '';
+  const utc = Date.UTC(thn, bln, tgl, jam - 7, mnt, dtk);
+  const d = new Date(utc + 7 * 60 * 60 * 1000);
+  if (d.getUTCFullYear() !== thn || d.getUTCMonth() !== bln || d.getUTCDate() !== tgl) {
+    return '';
+  }
+  return new Date(utc).toISOString();
+}
+
+function parseTeksTanggal(teksMentah: string): string {
+  const s = teksMentah.trim();
+  if (!s) return '';
+
+  // "16 Desember 2026", "Rabu, 16 Desember 2026", boleh diikuti jam "10:30".
+  let m = s.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:[ ,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+  if (m && m[2].toLowerCase() in BULAN_DARI_NAMA) {
+    return isoDariKomponen(
+      +m[3], BULAN_DARI_NAMA[m[2].toLowerCase()], +m[1],
+      +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0),
+    );
+  }
+
+  // "16/12/2026", "16-12-2026", "16.12.2026" (hari/bulan/tahun),
+  // tahun 2 digit dianggap 20xx, boleh diikuti jam.
+  m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})(?:[ ,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+  if (m) {
+    const thn = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    return isoDariKomponen(
+      thn, +m[2] - 1, +m[1],
+      +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0),
+    );
+  }
+
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) return d.toISOString();
+  return '';
+}
+
 function parseTanggal(sel: any): string {
   if (!sel) return '';
   const v = sel.v;
@@ -69,16 +132,13 @@ function parseTanggal(sel: any): string {
     const m = v.match(/^Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+),(\d+))?\)$/);
     if (m) {
       const [, thn, bln, tgl, jam = '0', mnt = '0', dtk = '0'] = m;
-      // Nilai Sheet adalah waktu lokal Asia/Jakarta (UTC+7).
-      const utc = Date.UTC(+thn, +bln, +tgl, +jam - 7, +mnt, +dtk);
-      return new Date(utc).toISOString();
+      return isoDariKomponen(+thn, +bln, +tgl, +jam, +mnt, +dtk);
     }
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d.toISOString();
+    const dariV = parseTeksTanggal(v);
+    if (dariV) return dariV;
   }
   if (typeof sel.f === 'string' && sel.f.trim()) {
-    const d = new Date(sel.f);
-    if (!Number.isNaN(d.getTime())) return d.toISOString();
+    return parseTeksTanggal(sel.f);
   }
   return '';
 }
@@ -105,15 +165,23 @@ async function fetchTab(spreadsheetId: string, tabName: string): Promise<Pesanan
   const rows = data.table?.rows || [];
   const hasil: Pesanan[] = [];
 
+  // Kolom A hanya terisi di baris pertama tiap tanggal (sel digabung /
+  // forward-fill di Sheet); baris berikutnya kosong. Warisi tanggal
+  // terakhir yang valid di tab ini. Baris sebelum tanggal pertama
+  // tetap fallback waktu sekarang di bawah.
+  let tanggalTerakhir = '';
+
   for (const row of rows) {
     const c = row?.c || [];
+    const tanggalBaris = parseTanggal(c[0]); // A
+    if (tanggalBaris) tanggalTerakhir = tanggalBaris;
+    const orderDate = tanggalTerakhir;
     const pengirim = teks(c[1]); // B
     const nama = teks(c[2]); // C
     let produk = teks(c[5]); // F
     const ukuran = teks(c[7]); // H
     const qty = parseInt(teks(c[8]), 10) || 1; // I
     const orderNumber = teks(c[14]); // O
-    const orderDate = parseTanggal(c[0]); // A
 
     if (!nama && !produk && !orderNumber) continue;
     // Lewati baris header
