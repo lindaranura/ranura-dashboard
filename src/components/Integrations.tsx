@@ -3,10 +3,8 @@ import {
   Mail, 
   Lock, 
   Send, 
-  Check, 
   AlertCircle, 
   Terminal, 
-  Key, 
   ToggleLeft, 
   ToggleRight, 
   HelpCircle, 
@@ -44,8 +42,7 @@ import {
   exportInventoryToSheets, 
   importInventoryFromSheets,
   exportOrdersToSheets,
-  importOrdersFromSheets,
-  appendTelegramOrderToSheetTab
+  importOrdersFromSheets
 } from '../lib/sheetsService';
 
 interface IntegrationsProps {
@@ -173,167 +170,12 @@ export default function Integrations({
   const [newSheetInputUrl, setNewSheetInputUrl] = useState('');
   const [showAddSheet, setShowAddSheet] = useState(false);
 
-  // Telegram Bot Data Entry & Grok AI Parsing States
-  const [telegramChatSource, setTelegramChatSource] = useState<'group' | 'pm'>('group');
-  
-  // Google Sheets Tabs Data
-  const [dataOrder2026Rows, setDataOrder2026Rows] = useState<any[]>([
-    { 
-      tanggal: '22/07/2026 14:00', 
-      namaPembeli: 'Ustadz Ahmad', 
-      alamatPembeli: 'Pondok Indah Blok A No. 5, Surabaya', 
-      nomorTelepon: '081987654321', 
-      namaProduk: 'Rompi Sholat Madani Premium L', 
-      pengiriman: 'TRANSFER/CSS JNE', 
-      source: 'Grup Telegram' 
-    },
-    { 
-      tanggal: '22/07/2026 15:45', 
-      namaPembeli: 'Hj. Aminah', 
-      alamatPembeli: 'Jl. Merdeka No. 45, Semarang', 
-      nomorTelepon: '082133445566', 
-      namaProduk: 'Gamis Pria Islah Elegant XL', 
-      pengiriman: 'COD/CSS JNE', 
-      source: 'Pesan Pribadi (PM)' 
-    }
-  ]);
-
-  const [ranuraSwimwearRows, setRanuraSwimwearRows] = useState<any[]>([
-    { 
-      tanggal: '22/07/2026 10:30', 
-      namaPembeli: 'Siska Pertiwi', 
-      alamatPembeli: 'Jl. Anggrek No. 12, Bandung', 
-      nomorTelepon: '081234567890', 
-      namaProduk: 'Baju Renang Ranura Kids Proswim Female M', 
-      pengiriman: 'TRANSFER/CSS JNE', 
-      source: 'Grup Telegram' 
-    },
-    { 
-      tanggal: '22/07/2026 11:15', 
-      namaPembeli: 'Budi Santoso', 
-      alamatPembeli: 'Komp. Permai B3, Jakarta', 
-      nomorTelepon: '085711223344', 
-      namaProduk: 'Swimwear M2D Hijab Male XL', 
-      pengiriman: 'COD/CSS JNE', 
-      source: 'Pesan Pribadi (PM)' 
-    }
-  ]);
-
-  const [activeTabSheet, setActiveTabSheet] = useState<'Ranura Swimwear' | 'DATA ORDER 2026'>('Ranura Swimwear');
-
-  const [telegramMessage, setTelegramMessage] = useState(
-    'Tanggal: 22/07/2026 10:30\nNama: Siska Pertiwi\nAlamat: Jl. Anggrek No. 12, Bandung\nNo Telp WA: 081234567890\nProduk: Baju Renang Ranura Kids Proswim Female M\nPembayaran: Bank Transfer'
-  );
-  const [simLogs, setSimLogs] = useState<string[]>([]);
-  const [simResult, setSimResult] = useState<{ status: 'success' | 'duplicate' | 'idle'; message: string; targetTab?: string; parsedData?: any } | null>({ 
-    status: 'idle', 
-    message: 'Grok AI Data Entry Engine siap menerima pesan Telegram dari Grup & Pesan Pribadi.' 
-  });
-  const [isProcessingSim, setIsProcessingSim] = useState(false);
-
-  // Grok AI Intelligent Message Parser
-  const parseTelegramWithGrok = (text: string) => {
-    const lowerText = text.toLowerCase();
-    
-    const tanggalMatch = text.match(/(?:tanggal|tgl|date)\s*:\s*([^\n,]+)/i);
-    const namaMatch = text.match(/(?:nama|nama pembeli|cust|customer)\s*:\s*([^\n,]+)/i);
-    const alamatMatch = text.match(/(?:alamat|lokasi)\s*:\s*([^\n,]+)/i);
-    const telpMatch = text.match(/(?:no telp wa|no hp|telp)\s*:\s*([^\n,]+)/i) || text.match(/(08\d{8,12})/);
-    const produkMatch = text.match(/(?:produk|item|barang)\s*:\s*([^\n,]+)/i);
-
-    const now = new Date();
-    const autoDate = now.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const currentYear = now.getFullYear();
-
-    let targetTab = `DATA ORDER ${currentYear}`;
-    if (['kids', 'female', 'male', 'proswim', 'hijab', 'm2d'].some(kw => lowerText.includes(kw))) {
-      targetTab = `Ranura Swimwear ${currentYear}`;
-    } else if (['madani', 'islah'].some(kw => lowerText.includes(kw))) {
-      targetTab = `Ranura Hijab ${currentYear}`;
-    } else if (['meiza', 'sportwear'].some(kw => lowerText.includes(kw))) {
-      targetTab = `Ranura Meiza ${currentYear}`;
-    }
-
-    const isCOD = lowerText.includes('cod') || lowerText.includes('bayar di tempat');
-
-    return {
-      tanggal: tanggalMatch ? tanggalMatch[1].trim() : autoDate,
-      namaPembeli: namaMatch ? namaMatch[1].trim() : 'Tanpa Nama',
-      alamatPembeli: alamatMatch ? alamatMatch[1].trim() : '-',
-      nomorTelepon: telpMatch ? telpMatch[1].trim() : '-',
-      namaProduk: produkMatch ? produkMatch[1].trim() : '-',
-      pengiriman: isCOD ? 'COD/CSS JNE' : 'TRANSFER/CSS JNE',
-      targetTab
-    };
-  };
-
-  const handleProcessTelegramSim = async () => {
-    setIsProcessingSim(true);
-    setSimLogs([]);
-    setSimResult(null);
-
-    const logsBuffer: string[] = [];
-    const addSimLog = (msg: string) => {
-      logsBuffer.push(msg);
-      setSimLogs([...logsBuffer]);
-    };
-
-    addSimLog(`[SISTEM] Menganalisis kata kunci dan merakit nama Tab...`);
-
-    // Logika Prediksi Tab untuk UI
-    const textLower = telegramMessage.toLowerCase();
-    let baseTab = 'DATA ORDER 2026';
-    if (['kids', 'female', 'male', 'proswim', 'hijab', 'm2d'].some(kw => textLower.includes(kw))) {
-      baseTab = 'Ranura Swimwear';
-    } else if (['madani', 'islah'].some(kw => textLower.includes(kw))) {
-      baseTab = 'Ranura Hijab';
-    } else if (['meiza', 'sportwear'].some(kw => textLower.includes(kw))) {
-      baseTab = 'Ranura Meiza';
-    }
-    
-    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    const now = new Date();
-    const targetTabDinamis = `${baseTab} ${months[now.getMonth()]} ${now.getFullYear()}`;
-
-    addSimLog(`[KATEGORI] Terdeteksi! Data akan dikirim ke Tab: "${targetTabDinamis}"`);
-    addSimLog(`[SISTEM] Mengirim data ke Webhook Server Bot (Port 3001)...`);
-
-    try {
-      const response = await fetch('/api/webhooks/telegram', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: { text: telegramMessage }
-        })
-      });
-
-      if (!response.ok) throw new Error("Gagal mengirim ke server");
-
-      addSimLog(`[SISTEM] Pesan sukses dikirim! Otak AI sedang melompati kolom B, G, H, I...`);
-      
-      setSimResult({
-        status: 'success',
-        message: `Sukses! Data otomatis mendarat di Kolom A,C,D,E,F,J pada Tab: ${targetTabDinamis}`,
-        targetTab: targetTabDinamis,
-        parsedData: { targetTab: targetTabDinamis } // Dummy agar UI tidak error
-      });
-
-    } catch (err) {
-      addSimLog(`[ERROR] Gagal. Pastikan CMD npx tsx bot.ts (Port 3001) menyala!`);
-    } finally {
-      setIsProcessingSim(false);
-    }
-  };
-
   // Local state for passwords and bot tokens inputs
   const [shopeeEmail, setShopeeEmail] = useState(configs.find(c => c.id === 'shopee')?.email || '');
   const [shopeePassword, setShopeePassword] = useState('••••••••••••••••');
   
   const [tiktokEmail, setTiktokEmail] = useState(configs.find(c => c.id === 'tiktok')?.email || '');
   const [tiktokPassword, setTiktokPassword] = useState('••••••••••••••••');
-
-  const [telegramToken, setTelegramToken] = useState(configs.find(c => c.id === 'telegram')?.botToken || '');
-  const [telegramUsername, setTelegramUsername] = useState(configs.find(c => c.id === 'telegram')?.botUsername || 'RanuraOrderBot');
 
   // Interactive Sync Test Feedbacks
   const [testingPlatform, setTestingPlatform] = useState<string | null>(null);
@@ -761,7 +603,6 @@ export default function Integrations({
   // Get individual configs
   const shopeeConfig = configs.find(c => c.id === 'shopee')!;
   const tiktokConfig = configs.find(c => c.id === 'tiktok')!;
-  const telegramConfig = configs.find(c => c.id === 'telegram')!;
 
   // Handle Shopee credential updates
   const handleSaveShopee = (e: React.FormEvent) => {
@@ -813,58 +654,6 @@ export default function Integrations({
     }, 1500);
   };
 
-  // Handle Telegram Bot Token updates
-  const handleTestTelegram = () => {
-    onAddLog('telegram', 'success', 'Ping: Bot RanuraOrderBot merespons (21ms)');
-  };
-
-  const handleSaveTelegram = (e: React.FormEvent) => {
-    e.preventDefault();
-    const isTokenValid = telegramToken.length > 10;
-    
-    onSaveConfig('telegram', {
-      botToken: telegramToken,
-      botUsername: telegramUsername,
-      connected: isTokenValid,
-      lastSynced: isTokenValid ? new Date().toISOString() : undefined
-    });
-
-    if (isTokenValid) {
-      onAddLog('telegram', 'success', `Token Bot Telegram dikonfigurasi: ${telegramToken.slice(0, 6)}... Terhubung dengan @${telegramUsername}`);
-      
-      setTestingPlatform('telegram');
-      setTestResult(null);
-      setTimeout(() => {
-        setTestingPlatform(null);
-        setTestResult({
-          status: 'success',
-          message: `Koneksi Telegram Bot @${telegramUsername} berhasil. Uji kirim webhook AKTIF.`
-        });
-        setTimeout(() => setTestResult(null), 3500);
-      }, 1500);
-    } else {
-      onAddLog('telegram', 'warning', 'Peringatan: Token Bot Telegram dihapus atau tidak valid. Notifikasi dinonaktifkan.');
-      onSaveConfig('telegram', { connected: false });
-    }
-  };
-
-  // Simulate pushing a test telegram notification
-  const handleSendTelegramTest = () => {
-    if (!telegramConfig.connected) {
-      alert('Sambungkan bot Telegram terlebih dahulu dengan mengisi Token Bot yang valid!');
-      return;
-    }
-
-    onAddLog('telegram', 'info', `Mengirim pesan pengujian simulasi order ke bot Telegram @${telegramUsername}...`);
-    setTestingPlatform('telegram-send');
-    
-    setTimeout(() => {
-      setTestingPlatform(null);
-      onAddLog('telegram', 'success', `Pesan berhasil dikirim via @${telegramUsername} ke chat id: 58190292. Terverifikasi oleh server.`);
-      alert(`Simulasi Notifikasi Telegram Terkirim!\n\nPesan:\n📦 *ORDER BARU MASUK (RANURA-BERKAH)*\nNo. Order: SHP-20260629-4820\nCustomer: CV Sinar Jaya Teknika\nItem: Baju Renang Apung Ranura\nTanggal Kirim: ${new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}\nStatus: Pending (Antrian Produksi)\n\nSilakan cek log monitor.`);
-    }, 1200);
-  };
-
   return (
     <div id="integrations-viewport" className="p-8 space-y-8 overflow-y-auto h-full flex-1 bg-[#f8fafc] text-slate-800">
       {/* Header section */}
@@ -873,7 +662,7 @@ export default function Integrations({
           <span className="text-blue-600 font-mono text-xs font-semibold tracking-widest uppercase">Konfigurasi Jembatan API</span>
           <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Integrasi Saluran Penjualan</h1>
           <p className="text-slate-500 text-sm mt-1">
-            Hubungkan e-commerce Shopee & TikTok menggunakan kredensial toko Anda, serta konfigurasikan bot Telegram menggunakan Token Bot unik.
+            Hubungkan e-commerce Shopee & TikTok menggunakan kredensial toko Anda. Bot Telegram berjalan terpisah di Google Apps Script — lihat papan statusnya di bawah.
           </p>
         </div>
         <button
@@ -1455,10 +1244,8 @@ export default function Integrations({
           </div>
       </div>
 
-      {/* Telegram notification bot setup */}
+      {/* Telegram bot status & format guide (bot ditangani Google Apps Script) */}
       <div id="telegram-bot-integration-row" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Telegram config panel */}
         <div className="lg:col-span-2 p-6 bg-white border border-slate-200 rounded-2xl shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
             <div className="flex items-center gap-3">
@@ -1466,73 +1253,42 @@ export default function Integrations({
                 <Send className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Telegram Notification Bot</h3>
-                <span className="text-[10px] text-slate-400 font-mono uppercase">Messenger & Webhook Push</span>
+                <h3 className="text-sm font-bold text-slate-900">Bot Telegram Ranura</h3>
+                <span className="text-[10px] text-slate-400 font-mono uppercase">Ditangani Google Apps Script</span>
               </div>
             </div>
-            <span className={`text-[10px] font-bold font-mono px-2.5 py-1 rounded-full border ${telegramConfig.connected ? 'bg-sky-50 border-sky-200 text-sky-600' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
-              {telegramConfig.connected ? 'TERHUBUNG' : 'SIAP DIHUBUNGKAN'}
+            <span className="text-[10px] font-bold font-mono px-2.5 py-1 rounded-full border bg-sky-50 border-sky-200 text-sky-600">
+              AKTIF 24 JAM
             </span>
           </div>
 
-          <form onSubmit={handleSaveTelegram} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">Bot Token (API)</label>
-                <div className="relative">
-                  <Key className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                  <input
-                    type="password"
-                    value={telegramToken}
-                    onChange={(e) => setTelegramToken(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-xs rounded-lg pl-9 pr-3 py-2 outline-none focus:bg-white focus:border-sky-500 transition-all"
-                    placeholder="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">Username Bot</label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs">@</span>
-                  <input
-                    type="text"
-                    value={telegramUsername}
-                    onChange={(e) => setTelegramUsername(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-xs rounded-lg pl-8 pr-3 py-2 outline-none focus:bg-white focus:border-sky-500 transition-all"
-                    placeholder="RanuraOrderBot"
-                  />
-                </div>
-              </div>
+          <div className="space-y-4 text-xs text-slate-600 leading-relaxed">
+            <p>
+              Bot Telegram Ranura berjalan di <strong className="text-slate-800">Google Apps Script</strong>, bukan di dasbor ini.
+              Tidak ada token yang perlu diisi di sini — token bot jangan pernah dimasukkan lewat dasbor.
+              Tiga jalur yang sudah terbukti bekerja:
+            </p>
+            <ul className="space-y-1.5">
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Format order dari grup Telegram maupun chat langsung ke bot masuk ke tab bulan berjalan di Sheet pesanan.</li>
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Perintah <span className="font-mono font-bold text-slate-800">/sync</span> meminta ekspor pesanan BigSeller.</li>
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> File Excel BigSeller yang dikirim ke bot diimpor dan dibalas rekap hasilnya.</li>
+            </ul>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-800 mb-1.5">Format order untuk tim (kirim di grup atau langsung ke bot):</h4>
+              <pre className="bg-slate-900 text-slate-100 rounded-xl p-4 font-mono text-[11px] leading-relaxed overflow-x-auto">{`Nama: Siti Rahma
+Alamat: Jl. Merdeka No. 10, Bandung
+No Telp WA: 081234567890
+Produk: Ranura Female Black Marun L
+Pembayaran: Transfer`}</pre>
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-100 pt-4 mt-2">
-              <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2 cursor-pointer group">
-                  <input type="radio" name="tg-source" checked={telegramChatSource === 'group'} onChange={() => setTelegramChatSource('group')} className="hidden" />
-                  <div className={"h-4 w-4 rounded-full border flex items-center justify-center " + (telegramChatSource === 'group' ? 'border-sky-500' : 'border-slate-300')}>
-                    {telegramChatSource === 'group' && <div className="h-2 w-2 bg-sky-500 rounded-full"></div>}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-700 group-hover:text-sky-600 transition-colors">Group Chat Sync</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer group">
-                  <input type="radio" name="tg-source" checked={telegramChatSource === 'pm'} onChange={() => setTelegramChatSource('pm')} className="hidden" />
-                  <div className={"h-4 w-4 rounded-full border flex items-center justify-center " + (telegramChatSource === 'pm' ? 'border-sky-500' : 'border-slate-300')}>
-                    {telegramChatSource === 'pm' && <div className="h-2 w-2 bg-sky-500 rounded-full"></div>}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-700 group-hover:text-sky-600 transition-colors">Private Message Only</span>
-                </label>
-              </div>
-
-              <div className="flex gap-2">
-                <button type="button" onClick={handleTestTelegram} className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors">
-                  Test Koneksi
-                </button>
-                <button type="submit" className="flex items-center gap-1.5 px-4 py-1.5 bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold rounded-lg transition-colors">
-                  <Check className="h-3.5 w-3.5" /> Simpan
-                </button>
-              </div>
-            </div>
-          </form>
+            <ul className="space-y-1.5 list-disc pl-4">
+              <li>Tab tujuan mengikuti kata kunci produk: Kids/Female/Male/Proswim ke tab <strong className="text-slate-800">Ranura Swimwear</strong> bulan berjalan; Hijab/M2D/Madani/Islah ke tab <strong className="text-slate-800">RANURA Hijab</strong>; MEIZA/Sportwear ke tab <strong className="text-slate-800">Meiza</strong>.</li>
+              <li>Bot membalas konfirmasi setelah order tercatat di Sheet.</li>
+              <li>Pesan grup biasa yang bukan format order diabaikan bot.</li>
+            </ul>
+          </div>
         </div>
 
         {/* Right Column: Google Sheets sync status */}
