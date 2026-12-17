@@ -79,31 +79,22 @@ export default function App() {
 
   const [shopeeAccounts, setShopeeAccounts] = useState<any[]>(() => { const saved = localStorage.getItem('apex_shopee_accounts'); return saved ? JSON.parse(saved) : [{ id: 'shp-1', shopName: 'Ranura Official Depok', email: 'finance.ranura@shopee-seller.co.id', connected: true, autoSync: true, lastSynced: '2026-06-29T21:05:00-07:00' }]; });
   const [tiktokAccounts, setTiktokAccounts] = useState<any[]>(() => { const saved = localStorage.getItem('apex_tiktok_accounts'); return saved ? JSON.parse(saved) : [{ id: 'tts-1', shopName: 'Mayudee Hijab Premium', email: 'ops.ranura@ranura-berkah.id', connected: true, autoSync: true, lastSynced: '2026-06-29T21:10:00-07:00' }]; });
-  const [googleSheets, setGoogleSheets] = useState<any[]>(() => { 
-    const newOrderSheet = { 
-      id: 'sheet-ranura-order-2026', 
-      title: 'Salinan dari (NEW ) PENGIRIMAN HARIAN & PENDING', 
-      spreadsheetId: '1DD1TwoYweUqThHCMjJFkkYTff6XWjMtn_vsXYh__Azc', 
-      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/1DD1TwoYweUqThHCMjJFkkYTff6XWjMtn_vsXYh__Azc/edit?usp=sharing', 
-      tabs: ['DATA ORDER 2026', 'Ranura Swimwear September 2026', 'Ranura Swimwear November 2026'], 
-      active: true, 
-      connectedAt: '2026-11-17T00:00:00+07:00' 
-    };
-    const saved = localStorage.getItem('apex_google_sheets'); 
+  const [googleSheets, setGoogleSheets] = useState<any[]>(() => {
+    // Tidak ada Sheet bawaan yang ditanam di kode: Sheet pesanan asli
+    // berisi data pelanggan dan ID-nya hanya ada di env server, jadi
+    // daftar ini hanya berisi Sheet yang ditambahkan pengguna sendiri
+    // lewat tab Integrasi. Entri lama yang menunjuk file SALINAN Sheet
+    // pesanan dibuang dari simpanan browser.
+    const saved = localStorage.getItem('apex_google_sheets');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map(s => {
-            if (s.spreadsheetId === '1XQDhyy80k6ruXTkMfgGMDfNg2K8TJ8s2jjSRIYn86sk' || s.spreadsheetId === '1XD0iua8lyFvE0PQ-3Qk-_Cu8JqayffDy_ObCqqqC8V0') {
-              return newOrderSheet;
-            }
-            return s;
-          });
+        if (Array.isArray(parsed)) {
+          return parsed.filter(s => !(typeof s?.title === 'string' && s.title.startsWith('Salinan dari (NEW ) PENGIRIMAN')));
         }
       } catch (e) {}
     }
-    return [newOrderSheet]; 
+    return [];
   });
   const [configs, setConfigs] = useState<IntegrationConfig[]>(() => { const saved = localStorage.getItem('apex_configs'); return saved ? JSON.parse(saved) : INITIAL_INTEGRATIONS; });
   // apex_orders_v2: kunci lama (apex_orders) berisi pesanan awal contoh + akumulasi
@@ -142,9 +133,15 @@ export default function App() {
   }, [calendarPosts]);
 
   useEffect(() => {
-    localStorage.setItem('apex_sheets_spreadsheet_id', '1DD1TwoYweUqThHCMjJFkkYTff6XWjMtn_vsXYh__Azc');
-    localStorage.setItem('apex_sheets_spreadsheet_url', 'https://docs.google.com/spreadsheets/d/1DD1TwoYweUqThHCMjJFkkYTff6XWjMtn_vsXYh__Azc/edit?usp=sharing');
-    localStorage.setItem('apex_sheets_spreadsheet_title', 'Salinan dari (NEW ) PENGIRIMAN HARIAN & PENDING');
+    // Bersihkan simpanan lama yang menunjuk file SALINAN Sheet pesanan
+    // (dulu ditanam sebagai default). Sheet yang dipilih pengguna
+    // sendiri lewat tab Integrasi tidak disentuh.
+    const judulLama = localStorage.getItem('apex_sheets_spreadsheet_title') || '';
+    if (judulLama.startsWith('Salinan dari (NEW ) PENGIRIMAN')) {
+      localStorage.removeItem('apex_sheets_spreadsheet_id');
+      localStorage.removeItem('apex_sheets_spreadsheet_url');
+      localStorage.removeItem('apex_sheets_spreadsheet_title');
+    }
   }, []);
 
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
