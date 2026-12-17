@@ -148,19 +148,6 @@ export default function Integrations({
   const [newTiktokToken, setNewTiktokToken] = useState('');
   const [showAddTiktok, setShowAddTiktok] = useState(false);
 
-  const [bigsellerEmail, setBigsellerEmail] = useState('');
-  const [bigsellerToken, setBigsellerToken] = useState('');
-  const [isBigsellerConnected, setIsBigsellerConnected] = useState(false);
-
-  const handleConnectBigseller = () => {
-    if (!bigsellerEmail || !bigsellerToken) {
-      alert("Harap isi Email dan API Token BigSeller.");
-      return;
-    }
-    setIsBigsellerConnected(true);
-    onAddLog('system', 'success', `API BigSeller terhubung untuk ${bigsellerEmail}`);
-  };
-
   // API Guide Modal State
   const [showApiGuideModal, setShowApiGuideModal] = useState(false);
   const [guideActiveTab, setGuideActiveTab] = useState<'shopee' | 'tiktok' | 'bigseller'>('shopee');
@@ -937,52 +924,6 @@ export default function Integrations({
       </div>
 
       
-        {/* Omnichannel Integrations Card */}
-        <div className="p-6 bg-white border border-slate-200 rounded-2xl shadow-sm mb-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 pb-4 mb-5 gap-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Integrasi Omnichannel / ERP Pihak Ketiga</h3>
-                <span className="text-[10px] text-slate-400 font-mono uppercase">BigSeller, Jubelio, Ginee API Keys</span>
-              </div>
-            </div>
-            <button className="py-1 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg transition-all shadow-sm">
-              Simpan API Key
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* BigSeller */}
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="font-bold text-slate-800 text-sm">Konfigurasi BigSeller API</h4>
-                <span className="px-2 py-0.5 bg-slate-200 text-slate-500 rounded text-[10px] font-bold">Belum Aktif</span>
-              </div>
-              <p className="text-xs text-slate-500">Masukkan Client ID & Secret dari BigSeller Developer Center jika Anda pengguna BigSeller.</p>
-              <div className="space-y-2">
-                <input type="text" placeholder="BigSeller Client ID" className="w-full bg-white border border-slate-300 text-slate-900 text-xs rounded-lg p-2 focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" />
-                <input type="password" placeholder="BigSeller Client Secret" className="w-full bg-white border border-slate-300 text-slate-900 text-xs rounded-lg p-2 focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" />
-              </div>
-            </div>
-
-            {/* Jubelio */}
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="font-bold text-slate-800 text-sm">Konfigurasi Jubelio API</h4>
-                <span className="px-2 py-0.5 bg-slate-200 text-slate-500 rounded text-[10px] font-bold">Belum Aktif</span>
-              </div>
-              <p className="text-xs text-slate-500">Masukkan API Token Jubelio dari menu Integrasi &gt; API Key.</p>
-              <div className="space-y-2">
-                <input type="text" placeholder="Jubelio Email / API ID" className="w-full bg-white border border-slate-300 text-slate-900 text-xs rounded-lg p-2 focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" />
-                <input type="password" placeholder="Jubelio API Token" className="w-full bg-white border border-slate-300 text-slate-900 text-xs rounded-lg p-2 focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" />
-              </div>
-            </div>
-          </div>
-        </div>
-
         {/* Google Sheets Integration Card */}
       <div id="google-sheets-integration-card" className="p-6 bg-white border border-slate-200 rounded-2xl shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 pb-4 mb-5 gap-4">
@@ -1318,77 +1259,51 @@ Pembayaran: Transfer`}</pre>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* Omnichannel API (BigSeller/Jubelio) */}
-        <div className="p-6 bg-white border border-slate-200 rounded-2xl flex flex-col justify-between shadow-sm col-span-1 lg:col-span-2">
-          <div>
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Integrasi Omnichannel (BigSeller / Jubelio)</h3>
-                  <span className="text-[10px] text-slate-400 font-mono uppercase">API Aggregator</span>
-                </div>
+      {/* Omnichannel status (BigSeller via worker PC + GAS; Jubelio tidak dipakai) */}
+      <div className="p-6 bg-white border border-slate-200 rounded-2xl shadow-sm mb-6">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Integrasi Omnichannel (BigSeller / Jubelio)</h3>
+              <span className="text-[10px] text-slate-400 font-mono uppercase">Status Koneksi Sebenarnya</span>
+            </div>
+          </div>
+          <span className="text-[10px] font-bold font-mono px-2.5 py-1 rounded-full border bg-emerald-50 border-emerald-200 text-emerald-600">
+            BIGSELLER TERHUBUNG
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center text-white font-bold text-xs">BS</div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-800">BigSeller</h4>
+                <span className="text-[10px] font-bold text-emerald-500">Terhubung via worker PC + Google Apps Script</span>
               </div>
             </div>
+            <ul className="space-y-1.5 text-xs text-slate-600 leading-relaxed">
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Worker di PC login ke BigSeller dan mengekspor pesanan otomatis tiap 5 menit saat PC menyala — ekspor berhenti bila PC mati.</li>
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Pesanan masuk ke Sheet lewat Google Apps Script dan tampil di tab Pesanan dasbor ini.</li>
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Perintah <span className="font-mono font-bold text-slate-800">/sync</span> di bot Telegram meminta ekspor manual.</li>
+              <li className="flex gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> Bila BigSeller meminta OTP, kirim <span className="font-mono font-bold text-slate-800">/otp KODE</span> ke bot Telegram — bukan ke dasbor. Email dan password BigSeller jangan pernah dimasukkan lewat dasbor.</li>
+            </ul>
+          </div>
 
-            <div className="text-sm text-slate-600 mb-4">
-              <p>Tarik data pesanan otomatis dari semua toko sekaligus melalui satu pintu API Omnichannel.</p>
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 opacity-60">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-purple-600 rounded flex items-center justify-center text-white font-bold text-xs">JB</div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-800">Jubelio</h4>
+                <span className="text-[10px] font-bold text-slate-500">Tidak dipakai</span>
+              </div>
             </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col gap-3">
-                  <div className="flex items-center gap-2 mb-2">
-                     <div className="w-8 h-8 bg-blue-600 rounded flex items-center justify-center text-white font-bold text-xs">BS</div>
-                     <div>
-                       <h4 className="text-xs font-bold text-slate-800">BigSeller API</h4>
-                       <span className={"text-[10px] font-bold " + (isBigsellerConnected ? 'text-emerald-500' : 'text-slate-500')}>
-                         {isBigsellerConnected ? 'Terhubung (Aktif 24/7)' : 'Belum Terhubung'}
-                       </span>
-                     </div>
-                  </div>
-                  
-                  {!isBigsellerConnected ? (
-                    <>
-                      <input 
-                        type="text" 
-                        placeholder="Email BigSeller" 
-                        value={bigsellerEmail}
-                        onChange={(e) => setBigsellerEmail(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs outline-none focus:border-blue-500"
-                      />
-                      <input 
-                        type="password" 
-                        placeholder="BigSeller API Token (OAuth / Refresh Token)" 
-                        value={bigsellerToken}
-                        onChange={(e) => setBigsellerToken(e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs outline-none focus:border-blue-500"
-                      />
-                      <button onClick={handleConnectBigseller} className="w-full py-1.5 mt-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded shadow-sm transition-colors">
-                        Hubungkan BigSeller
-                      </button>
-                    </>
-                  ) : (
-                    <div className="text-center p-3 bg-emerald-50 border border-emerald-100 rounded-lg">
-                      <p className="text-xs text-emerald-700 mb-2">Koneksi stabil. Dasbor Ranura akan otomatis menarik data dari BigSeller.</p>
-                      <button onClick={() => setIsBigsellerConnected(false)} className="px-3 py-1 text-[10px] text-red-600 border border-red-200 rounded hover:bg-red-50 font-bold">Putus Koneksi</button>
-                    </div>
-                  )}
-               </div>
-               
-               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col gap-3 opacity-50 grayscale">
-                  <div className="flex items-center gap-2">
-                     <div className="w-8 h-8 bg-purple-600 rounded flex items-center justify-center text-white font-bold text-xs">JB</div>
-                     <div>
-                       <h4 className="text-xs font-bold text-slate-800">Jubelio API</h4>
-                       <span className="text-[10px] text-slate-500">Segera Hadir</span>
-                     </div>
-                  </div>
-                  <button className="px-3 py-1 bg-white border border-slate-300 text-xs font-semibold rounded" disabled>Locked</button>
-               </div>
-            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Ranura tidak menggunakan Jubelio (maupun Ginee). Seluruh pesanan marketplace masuk lewat BigSeller seperti di samping.
+            </p>
           </div>
         </div>
       </div>
@@ -1648,7 +1563,7 @@ Pembayaran: Transfer`}</pre>
                     <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
                       <div className="p-2 bg-emerald-600 text-white rounded-lg font-bold shrink-0 text-sm">⚡</div>
                       <div>
-                        <h4 className="font-bold text-emerald-900 text-sm">Jalur Cepat: Integrator Agregator (BigSeller / Ginee)</h4>
+                        <h4 className="font-bold text-emerald-900 text-sm">Jalur Cepat: Integrator Agregator (BigSeller)</h4>
                         <p className="text-emerald-800 mt-1">
                           Jika proses pendaftaran Developer di Shopee / TikTok terasa rumit atau membutuhkan dokumen PT/CV, Anda dapat menggunakan <b>BigSeller</b> (Mitra Resmi Bersertifikat Shopee &amp; TikTok).
                         </p>
@@ -1669,7 +1584,7 @@ Pembayaran: Transfer`}</pre>
                         <ul className="list-disc list-inside space-y-1 text-slate-600">
                           <li><b>100% Gratis &amp; Resmi:</b> BigSeller adalah Certified Official Partner Shopee dan TikTok Shop.</li>
                           <li><b>Koneksi 1 Menit:</b> Cukup login akun seller center Shopee &amp; TikTok, tidak perlu verifikasi developer berminggu-minggu.</li>
-                          <li><b>Mendukung Multi-Toko:</b> Dapat menghubungkan 5-10 toko Shopee &amp; TikTok sekaligus dalam satu API Token.</li>
+                          <li><b>Mendukung Multi-Toko:</b> Dapat menghubungkan 5-10 toko Shopee &amp; TikTok sekaligus dalam satu akun BigSeller.</li>
                         </ul>
                       </div>
 
@@ -1684,11 +1599,11 @@ Pembayaran: Transfer`}</pre>
                         </div>
                         <div className="flex gap-3">
                           <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center shrink-0">3</div>
-                          <p className="text-slate-600">Buka menu <b>Pengaturan &gt; Integrasi API / Developer Token</b> di BigSeller, lalu salin API Token Anda.</p>
+                          <p className="text-slate-600">Worker di PC login ke BigSeller dan mengekspor pesanan tiap 5 menit ke Sheet lewat Google Apps Script.</p>
                         </div>
                         <div className="flex gap-3">
                           <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center shrink-0">4</div>
-                          <p className="text-slate-600">Di dasbor ini, gulir ke kartu <b>Integrasi BigSeller Multi-Channel</b>, masukkan Email dan Token, lalu klik <b>Hubungkan API BigSeller</b>.</p>
+                          <p className="text-slate-600">Pesanan tampil di tab Pesanan dasbor ini. Untuk ekspor manual kirim <b>/sync</b> ke bot Telegram; bila BigSeller meminta OTP, kirim <b>/otp KODE</b> ke bot — email dan password tidak diisi di dasbor.</p>
                         </div>
                       </div>
                     </div>
