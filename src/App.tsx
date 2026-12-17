@@ -148,6 +148,9 @@ export default function App() {
   }, []);
 
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const fetchBotOrdersRef = useRef<(() => Promise<boolean>) | null>(null);
   const [globalToast, setGlobalToast] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
 
@@ -171,7 +174,7 @@ export default function App() {
       }
       return token;
     };
-    const fetchBotOrders = async () => {
+    const fetchBotOrders = async (): Promise<boolean> => {
       try {
         let token = localStorage.getItem('dashboard_token') || '';
         const tokenDariSimpanan = !!token;
@@ -179,18 +182,18 @@ export default function App() {
           if (activeTabRef.current === 'orders') {
             token = mintaTokenSekali('Masukkan token dashboard Ranura untuk melihat rincian pesanan:');
           }
-          if (!token) return; // diam: tanpa token tidak ada data, tanpa prompt
+          if (!token) return false; // diam: tanpa token tidak ada data, tanpa prompt
         }
         let response = await fetch('/api/orders', {
           headers: { 'X-Dashboard-Token': token },
         }).catch(() => null);
         if (response && response.status === 401) {
           localStorage.removeItem('dashboard_token');
-          if (activeTabRef.current !== 'orders') return; // diam di tab lain
+          if (activeTabRef.current !== 'orders') return false; // diam di tab lain
           // Token lama dari simpanan yang ditolak: izinkan satu permintaan lagi.
           if (tokenDariSimpanan) tokenSudahDimintaRef.current = false;
           const tokenBaru = mintaTokenSekali('Token dashboard tidak valid. Masukkan token yang benar:');
-          if (!tokenBaru) return;
+          if (!tokenBaru) return false;
           response = await fetch('/api/orders', {
             headers: { 'X-Dashboard-Token': tokenBaru },
           }).catch(() => null);
@@ -279,10 +282,17 @@ export default function App() {
               // Polling 3 detik: jangan render ulang bila isi server sama persis.
               return JSON.stringify(updatedOrders) === JSON.stringify(prevOrders) ? prevOrders : updatedOrders;
             });
+            setLastSyncAt(new Date());
+            setSyncError(null);
+            return true;
           }
         }
-      } catch (err) {}
+        return false;
+      } catch (err) {
+        return false;
+      }
     };
+    fetchBotOrdersRef.current = fetchBotOrders;
 
     fetchBotOrders();
     const interval = setInterval(fetchBotOrders, 3000);
@@ -343,83 +353,24 @@ export default function App() {
   // =====================================================================
   // FUNGSI SINKRONISASI MANUAL & TOMBOL DASBOR
   // =====================================================================
+  // Tombol "Sinkronkan Data": tarik ulang /api/orders saat itu juga memakai
+  // fungsi yang sama dengan polling 3 detik (token tersimpan, tanpa prompt
+  // baru). Data mengikuti Google Sheet; BigSeller -> Sheet mengikuti siklus
+  // worker PC +-5 menit / perintah /sync di Telegram.
   const handleTriggerSync = async () => {
-    if(isSyncing) return;
+    if (isSyncing) return;
     setIsSyncing(true);
-    showToast(`Menarik data pesanan terbaru dari Marketplace...`);
-    
     try {
-      let newOrdersData: Omit<Order, 'id'>[] = [];
-      const products = ["Ranura Sport Hijab", "Ranura Swimwear Basic", "Ranura Active Top", "Ranura Legging Wudhu"];
-      const statuses: OrderStatus[] = ['Menunggu Diproses', 'Menunggu Dicetak', 'Menunggu Pickup', 'Pesanan Dikirim', 'Pesanan Selesai'];
-      
-      shopeeAccounts.forEach((acc: any) => {
-        if (!acc.connected) return;
-        const count = Math.floor(Math.random() * 2) + 1;
-        const names = ["Anisa", "Budi", "Citra", "Dian", "Eka"];
-        for(let i=0; i<count; i++) {
-          const prod = products[Math.floor(Math.random() * products.length)];
-          const qty = Math.floor(Math.random() * 3) + 1;
-          const randomStatus = statuses[Math.floor(Math.random() * statuses.length)];
-          newOrdersData.push({
-            orderNumber: `SHP${Date.now().toString().slice(-6)}${i}`,
-            platform: 'shopee',
-            customerName: names[Math.floor(Math.random() * names.length)],
-            productName: prod,
-            sku: `SKU-${prod.split(' ')[1].toUpperCase()}`,
-            qty,
-            totalPrice: qty * 85000,
-            status: randomStatus,
-            orderDate: new Date().toISOString(),
-            shippingAddress: `Jl. Shopee No ${Math.floor(Math.random() * 100)}, Jakarta`,
-            customerPhone: `0812${Math.floor(Math.random() * 10000000)}`,
-            notes: `Sync dari Shopee: ${acc.shopName}`,
-            sumber: 'Shopee Official',
-            pengiriman: 'Shopee Xpress',
-            resi: randomStatus === 'Pesanan Dikirim' ? `RESI-SHP-${Date.now()}` : '-'
-          } as any);
-        }
-      });
-      
-      tiktokAccounts.forEach((acc: any) => {
-        if (!acc.connected) return;
-        const count = Math.floor(Math.random() * 2) + 1;
-        const names = ["Fani", "Gita", "Hendra", "Indra", "Joko"];
-        for(let i=0; i<count; i++) {
-          const prod = products[Math.floor(Math.random() * products.length)];
-          const qty = Math.floor(Math.random() * 2) + 1;
-          const randomStatus = statuses[Math.floor(Math.random() * statuses.length)];
-          newOrdersData.push({
-            orderNumber: `TT${Date.now().toString().slice(-6)}${i}`,
-            platform: 'tiktok',
-            customerName: names[Math.floor(Math.random() * names.length)],
-            productName: prod,
-            sku: `SKU-${prod.split(' ')[1].toUpperCase()}`,
-            qty,
-            totalPrice: qty * 95000,
-            status: randomStatus,
-            orderDate: new Date().toISOString(),
-            shippingAddress: `Jl. TikTok No ${Math.floor(Math.random() * 100)}, Bandung`,
-            customerPhone: `0857${Math.floor(Math.random() * 10000000)}`,
-            notes: `Sync dari TikTok: ${acc.shopName}`,
-            sumber: 'TikTok Shop',
-            pengiriman: 'J&T Express',
-            resi: randomStatus === 'Pesanan Dikirim' ? `RESI-TT-${Date.now()}` : '-'
-          } as any);
-        }
-      });
-      
-      if (newOrdersData.length > 0) {
-        await handleAddOrdersBatch(newOrdersData);
-        addLog('system', 'success', `Berhasil menarik ${newOrdersData.length} pesanan baru dari ${shopeeAccounts.length + tiktokAccounts.length} toko.`);
+      const ok = fetchBotOrdersRef.current ? await fetchBotOrdersRef.current() : false;
+      if (ok) {
+        addLog('system', 'success', 'Sinkronisasi manual: data pesanan mengikuti Google Sheet.');
+        showToast('Data pesanan sudah mengikuti Google Sheet.');
       } else {
-        showToast(`Tidak ada pesanan baru untuk ditarik.`);
+        setSyncError('Sinkronisasi gagal — periksa token dashboard / koneksi, lalu coba lagi.');
+        showToast('Sinkronisasi gagal. Data yang tampil mungkin belum paling baru.');
       }
-    } catch (error) { 
-      showToast(`Gagal mensinkronisasi data pesanan.`); 
-    } 
-    finally { 
-      setIsSyncing(false); 
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -586,7 +537,7 @@ export default function App() {
             />
           )}
           {activeTab === 'dashboard' && <DashboardOverview orders={orders} logs={logs} inventory={inventory} onTriggerSync={handleTriggerSync} onSimulateOrder={handleSimulateNewOrder} isSyncing={isSyncing} />}
-          {activeTab === 'orders' && <OrderMaster orders={orders} inventory={inventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onUpdateOrderStatus={handleUpdateOrderStatus} onDeleteOrder={handleDeleteOrder} onAddLog={addLog} onTriggerSync={handleTriggerSync} isSyncing={isSyncing} />}
+          {activeTab === 'orders' && <OrderMaster orders={orders} inventory={inventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onUpdateOrderStatus={handleUpdateOrderStatus} onDeleteOrder={handleDeleteOrder} onAddLog={addLog} onTriggerSync={handleTriggerSync} isSyncing={isSyncing} lastSyncAt={lastSyncAt} syncError={syncError} />}
           {activeTab === 'integrations' && <Integrations configs={configs} onSaveConfig={handleSaveConfig} onAddLog={addLog} logs={logs} inventory={inventory} orders={orders} shopeeAccounts={shopeeAccounts} setShopeeAccounts={setShopeeAccounts} tiktokAccounts={tiktokAccounts} setTiktokAccounts={setTiktokAccounts} googleSheets={googleSheets} setGoogleSheets={setGoogleSheets} onUpdateStock={handleUpdateStock} onReplaceInventory={setInventory} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onSyncOrders={handleSyncOrdersFromSheet} />}
           {activeTab === 'inventory' && <InventoryManager inventory={inventory} onReplaceInventory={setInventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onUpdateStock={handleUpdateStock} onAddLog={addLog} />}
           {activeTab === 'finance' && <FinanceCenter orders={orders} transactions={transactions} setTransactions={setTransactions} invoices={invoices} setInvoices={setInvoices} budgets={budgets} setBudgets={setBudgets} onAddLog={addLog} />}

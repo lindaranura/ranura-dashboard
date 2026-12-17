@@ -6,7 +6,7 @@
 // repo ini publik.
 //
 // Kolom Sheet: A tanggal, B pengirim/channel, C nama, F produk,
-// H ukuran, I qty, O nomor order.
+// H ukuran, I qty, K status kirim/tunda, M nomor resi, O nomor order.
 // Bentuk JSON mengikuti pemetaan fetchBotOrders di src/App.tsx.
 //
 // KEAMANAN: endpoint ini mengembalikan data pelanggan (nama, produk,
@@ -35,6 +35,7 @@ type Pesanan = {
   orderDate: string;
   pengirim: string;
   status: string;
+  resi: string;
 };
 
 function tabBulanTerakhir(): string[] {
@@ -151,6 +152,16 @@ function parseTanggal(sel: any): string {
   return '';
 }
 
+// Status dasbor mengikuti Sheet: Kolom K (STATUS KIRIM/TUNDA) +
+// Kolom M (NO RESI). Nilai K terverifikasi: KIRIM, kosong, RETUR, CANCEL.
+function statusDariSheet(statusK: string, resi: string): string {
+  const k = statusK.trim().toUpperCase();
+  if (k === 'KIRIM') return resi.trim() ? 'Pesanan Dikirim' : 'Menunggu Pickup';
+  if (k === 'RETUR') return 'Returned';
+  if (k === 'CANCEL') return 'Cancelled';
+  return 'Menunggu Diproses'; // K kosong / nilai tak dikenal
+}
+
 function teks(sel: any): string {
   if (!sel || sel.v === null || sel.v === undefined) return '';
   return String(sel.v).trim();
@@ -189,6 +200,8 @@ async function fetchTab(spreadsheetId: string, tabName: string): Promise<Pesanan
     let produk = teks(c[5]); // F
     const ukuran = teks(c[7]); // H
     const qty = parseInt(teks(c[8]), 10) || 1; // I
+    const statusK = teks(c[10]); // K
+    const resi = teks(c[12]); // M
     const orderNumber = teks(c[14]); // O
 
     if (!nama && !produk && !orderNumber) continue;
@@ -211,7 +224,8 @@ async function fetchTab(spreadsheetId: string, tabName: string): Promise<Pesanan
       qty,
       orderDate: orderDate || new Date().toISOString(),
       pengirim: pengirim || '-',
-      status: 'Menunggu Diproses',
+      status: statusDariSheet(statusK, resi),
+      resi: resi || '-',
     });
   }
   return hasil;
