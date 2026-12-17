@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { 
   Bell, Clock, HelpCircle, Database, ArrowRight, Sparkles, RefreshCw, X, LogOut, LogIn, User, ChevronDown 
 } from 'lucide-react';
@@ -44,6 +44,12 @@ const MediaCenter = lazy(() => import('./components/MediaCenter'));
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('beranda');
+  // Token dashboard hanya diminta saat membuka tab Pesanan (rincian),
+  // sekali saja, lalu tersimpan di localStorage browser ini.
+  const tokenSudahDimintaRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const [tokenVersi, setTokenVersi] = useState(0);
   const [googleUser, setGoogleUser] = useState<any>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -102,7 +108,13 @@ export default function App() {
   const [configs, setConfigs] = useState<IntegrationConfig[]>(() => { const saved = localStorage.getItem('apex_configs'); return saved ? JSON.parse(saved) : INITIAL_INTEGRATIONS; });
   // apex_orders_v2: kunci lama (apex_orders) berisi pesanan awal contoh + akumulasi
   // gabungan lama yang tidak pernah terhapus, jadi sengaja tidak dibaca lagi.
-  const [orders, setOrders] = useState<Order[]>(() => { const saved = localStorage.getItem('apex_orders_v2'); return saved ? JSON.parse(saved) : []; });
+  // Tanpa token tersimpan, data pesanan kosong sampai token dimasukkan
+  // saat membuka tab Pesanan (cache lama tidak ditampilkan duluan).
+  const [orders, setOrders] = useState<Order[]>(() => {
+    if (!localStorage.getItem('dashboard_token')) return [];
+    const saved = localStorage.getItem('apex_orders_v2');
+    return saved ? JSON.parse(saved) : [];
+  });
   const [logs, setLogs] = useState<SyncLog[]>(() => { const saved = localStorage.getItem('apex_logs'); return saved ? JSON.parse(saved) : INITIAL_LOGS; });
   const [inventory, setInventory] = useState<ProductionItem[]>(() => { 
     const saved = localStorage.getItem('apex_inventory'); 
@@ -143,36 +155,45 @@ export default function App() {
   // AUTO-REFRESH & PENYEDOT DATA 2 ARAH (TELEGRAM, SHOPEE, TIKTOK)
   // =====================================================================
   useEffect(() => {
-    // Token dashboard untuk GET /api/orders (data pelanggan). Diminta
-    // sekali per sesi lewat prompt, disimpan di localStorage browser tim.
-    let sudahMintaToken = false;
-    const ambilToken = (): string => {
-      let token = localStorage.getItem('dashboard_token') || '';
-      if (!token && !sudahMintaToken) {
-        sudahMintaToken = true;
-        token = (window.prompt('Masukkan token dashboard Ranura:') || '').trim();
-        if (token) localStorage.setItem('dashboard_token', token);
+    // Token dashboard untuk GET /api/orders (data pelanggan): TIDAK diminta
+    // saat halaman dimuat/polling latar. Polling tanpa token diam saja dan
+    // data pesanan tetap kosong. Token diminta SEKALI saat pengguna membuka
+    // tab Pesanan (rincian), lalu tersimpan di localStorage browser ini dan
+    // tidak diminta lagi. Bila token tersimpan ditolak 401 tepat saat tab
+    // Pesanan terbuka, minta sekali lagi.
+    const mintaTokenSekali = (pesan: string): string => {
+      if (tokenSudahDimintaRef.current) return '';
+      tokenSudahDimintaRef.current = true;
+      const token = (window.prompt(pesan) || '').trim();
+      if (token) {
+        localStorage.setItem('dashboard_token', token);
+        setTokenVersi(v => v + 1);
       }
       return token;
     };
     const fetchBotOrders = async () => {
       try {
-        const token = ambilToken();
-        const headers: Record<string, string> = token
-          ? { 'X-Dashboard-Token': token }
-          : {};
-        let response = await fetch('/api/orders', { headers }).catch(() => null);
-        if (response && response.status === 401 && !sudahMintaToken) {
-          // Token tersimpan salah/kedaluwarsa: minta sekali, lalu coba lagi.
-          localStorage.removeItem('dashboard_token');
-          sudahMintaToken = true;
-          const tokenBaru = (window.prompt('Token dashboard tidak valid. Masukkan token yang benar:') || '').trim();
-          if (tokenBaru) {
-            localStorage.setItem('dashboard_token', tokenBaru);
-            response = await fetch('/api/orders', {
-              headers: { 'X-Dashboard-Token': tokenBaru },
-            }).catch(() => null);
+        let token = localStorage.getItem('dashboard_token') || '';
+        const tokenDariSimpanan = !!token;
+        if (!token) {
+          if (activeTabRef.current === 'orders') {
+            token = mintaTokenSekali('Masukkan token dashboard Ranura untuk melihat rincian pesanan:');
           }
+          if (!token) return; // diam: tanpa token tidak ada data, tanpa prompt
+        }
+        let response = await fetch('/api/orders', {
+          headers: { 'X-Dashboard-Token': token },
+        }).catch(() => null);
+        if (response && response.status === 401) {
+          localStorage.removeItem('dashboard_token');
+          if (activeTabRef.current !== 'orders') return; // diam di tab lain
+          // Token lama dari simpanan yang ditolak: izinkan satu permintaan lagi.
+          if (tokenDariSimpanan) tokenSudahDimintaRef.current = false;
+          const tokenBaru = mintaTokenSekali('Token dashboard tidak valid. Masukkan token yang benar:');
+          if (!tokenBaru) return;
+          response = await fetch('/api/orders', {
+            headers: { 'X-Dashboard-Token': tokenBaru },
+          }).catch(() => null);
         }
         if (response && response.ok) {
           const botOrders = await response.json();
@@ -264,9 +285,9 @@ export default function App() {
     };
 
     fetchBotOrders();
-    const interval = setInterval(fetchBotOrders, 3000); 
+    const interval = setInterval(fetchBotOrders, 3000);
     return () => clearInterval(interval);
-  }, []);
+  }, [tokenVersi, activeTab]);
   // =====================================================================
 
   useEffect(() => { localStorage.setItem('apex_orders_v2', JSON.stringify(orders)); }, [orders]);
