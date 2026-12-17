@@ -13,7 +13,9 @@ export default function OrderMaster({
   onUpdateOrderStatus, 
   onDeleteOrder,
   onTriggerSync,
-  isSyncing
+  isSyncing,
+  lastSyncAt,
+  syncError
 }: any) {
   
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -478,10 +480,21 @@ export default function OrderMaster({
               <span>Google Sheet Order</span>
             </a>
 
-            <button onClick={onTriggerSync} disabled={isSyncing} className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-white font-semibold shadow-lg transition-all ${isSyncing ? 'bg-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 active:scale-95'}`}>
-            <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Menarik Data...' : 'Sinkronisasi Marketplace'}
-          </button>
+            <div className="flex flex-col items-end gap-1">
+              <button onClick={onTriggerSync} disabled={isSyncing} className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-white font-semibold shadow-lg transition-all ${isSyncing ? 'bg-slate-400 cursor-not-allowed' : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 active:scale-95'}`}>
+                <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Data'}
+              </button>
+              <span className="text-[11px] text-slate-500">
+                {lastSyncAt
+                  ? `Terakhir sinkron: ${lastSyncAt.toLocaleTimeString('id-ID', { hour12: false })}`
+                  : 'Belum sinkron pada sesi ini'}
+              </span>
+              {syncError && <span className="text-[11px] text-red-600 max-w-[260px] text-right">{syncError}</span>}
+              <span className="text-[11px] text-slate-400 max-w-[260px] text-right">
+                Data mengikuti Google Sheet. Pesanan BigSeller masuk Sheet tiap ±5 menit saat PC worker menyala (atau /sync di Telegram).
+              </span>
+            </div>
         </div>
       </div>
 
