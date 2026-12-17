@@ -143,12 +143,36 @@ export default function App() {
   // AUTO-REFRESH & PENYEDOT DATA 2 ARAH (TELEGRAM, SHOPEE, TIKTOK)
   // =====================================================================
   useEffect(() => {
+    // Token dashboard untuk GET /api/orders (data pelanggan). Diminta
+    // sekali per sesi lewat prompt, disimpan di localStorage browser tim.
+    let sudahMintaToken = false;
+    const ambilToken = (): string => {
+      let token = localStorage.getItem('dashboard_token') || '';
+      if (!token && !sudahMintaToken) {
+        sudahMintaToken = true;
+        token = (window.prompt('Masukkan token dashboard Ranura:') || '').trim();
+        if (token) localStorage.setItem('dashboard_token', token);
+      }
+      return token;
+    };
     const fetchBotOrders = async () => {
       try {
-        // Coba endpoint relatif (port 3000) terlebih dahulu, jika gagal coba port 3001
-        let response = await fetch('/api/orders').catch(() => null);
-        if (!response || !response.ok) {
-          response = await fetch(`/api/orders`).catch(() => null);
+        const token = ambilToken();
+        const headers: Record<string, string> = token
+          ? { 'X-Dashboard-Token': token }
+          : {};
+        let response = await fetch('/api/orders', { headers }).catch(() => null);
+        if (response && response.status === 401 && !sudahMintaToken) {
+          // Token tersimpan salah/kedaluwarsa: minta sekali, lalu coba lagi.
+          localStorage.removeItem('dashboard_token');
+          sudahMintaToken = true;
+          const tokenBaru = (window.prompt('Token dashboard tidak valid. Masukkan token yang benar:') || '').trim();
+          if (tokenBaru) {
+            localStorage.setItem('dashboard_token', tokenBaru);
+            response = await fetch('/api/orders', {
+              headers: { 'X-Dashboard-Token': tokenBaru },
+            }).catch(() => null);
+          }
         }
         if (response && response.ok) {
           const botOrders = await response.json();
