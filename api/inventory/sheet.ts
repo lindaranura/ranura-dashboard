@@ -3,17 +3,40 @@ import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json' with 
 const SWIMWEAR_ID = '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
 const HIJAB_ID = '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';
 
+
+const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+
+// Periode katalog "Bulan Tahun" menurut Asia/Jakarta, digeser `geser` bulan.
+function periodeJakarta(geser = 0): string {
+  const bagian = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: 'numeric' }).formatToParts(new Date());
+  const tahun = Number(bagian.find((p) => p.type === 'year')?.value);
+  const bulan = Number(bagian.find((p) => p.type === 'month')?.value);
+  const idx = bulan - 1 + geser;
+  return `${BULAN_ID[((idx % 12) + 12) % 12]} ${tahun + Math.floor(idx / 12)}`;
+}
+
+// 'default'/'all'/kosong -> bulan berjalan Jakarta (bukan bulan tetap).
+// "Desember 2026" dipakai apa adanya; nama bulan saja -> tahun berjalan.
+function resolvePeriode(param?: string): string {
+  const p = (param || '').trim();
+  if (!p || p === 'default' || p === 'all') return periodeJakarta(0);
+  const m = p.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (m && BULAN_ID.some((b) => b.toLowerCase() === m[1].toLowerCase())) {
+    const nama = BULAN_ID.find((b) => b.toLowerCase() === m[1].toLowerCase());
+    return `${nama} ${m[2]}`;
+  }
+  const namaSaja = BULAN_ID.find((b) => b.toLowerCase() === p.toLowerCase());
+  if (namaSaja) return `${namaSaja} ${periodeJakarta(0).split(' ')[1]}`;
+  return periodeJakarta(0);
+}
+
 async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
   const isHijab = sheetId === HIJAB_ID;
   
-  let month = monthParam;
-  if (!month || month === 'default' || month === 'all') {
-    month = 'November';
-  }
-
-  const tabName = isHijab 
-    ? `Katalog Barang Hijab ${month} 2026` 
-    : `Katalog Barang ${month} 2026`;
+  const periode = resolvePeriode(monthParam);
+  const tabName = isHijab
+    ? `Katalog Barang Hijab ${periode}`
+    : `Katalog Barang ${periode}`;
 
   const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?sheet=${encodeURIComponent(tabName)}&tqx=out:json`;
   const res = await fetch(url);

@@ -44,6 +44,32 @@ interface InventoryProps {
   onReplaceInventory?: (items: ProductionItem[]) => void;
 }
 
+const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+
+// Periode katalog "Bulan Tahun" menurut Asia/Jakarta, digeser `geser` bulan.
+function periodeJakarta(geser = 0): string {
+  const bagian = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: 'numeric' }).formatToParts(new Date());
+  const tahun = Number(bagian.find((p) => p.type === 'year')?.value);
+  const bulan = Number(bagian.find((p) => p.type === 'month')?.value);
+  const idx = bulan - 1 + geser;
+  return `${BULAN_ID[((idx % 12) + 12) % 12]} ${tahun + Math.floor(idx / 12)}`;
+}
+
+// 'default'/'all'/kosong -> bulan berjalan Jakarta (bukan bulan tetap).
+// "Desember 2026" dipakai apa adanya; nama bulan saja -> tahun berjalan.
+function resolvePeriode(param?: string): string {
+  const p = (param || '').trim();
+  if (!p || p === 'default' || p === 'all') return periodeJakarta(0);
+  const m = p.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (m && BULAN_ID.some((b) => b.toLowerCase() === m[1].toLowerCase())) {
+    const nama = BULAN_ID.find((b) => b.toLowerCase() === m[1].toLowerCase());
+    return `${nama} ${m[2]}`;
+  }
+  const namaSaja = BULAN_ID.find((b) => b.toLowerCase() === p.toLowerCase());
+  if (namaSaja) return `${namaSaja} ${periodeJakarta(0).split(' ')[1]}`;
+  return periodeJakarta(0);
+}
+
 export default function InventoryManager({ 
   inventory, 
   shopeeAccounts = [], 
@@ -74,20 +100,19 @@ export default function InventoryManager({
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'swimwear' | 'hijab'>('all');
 
   const fetchPublicSheets = async (month: string = 'default') => {
-    const isDefault = month === 'default' || !month;
-    const activeMonth = isDefault ? 'November' : month;
+    const periode = resolvePeriode(month);
 
     const sheetConfigs = [
       { 
         id: '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA', 
         name: 'Ranura Swimwear',
-        tabName: `Katalog Barang ${activeMonth} 2026`,
+        tabName: `Katalog Barang ${periode}`,
         isHijab: false
       },
       { 
         id: '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM', 
         name: 'Ranura Hijab & Rosal',
-        tabName: `Katalog Barang Hijab ${activeMonth} 2026`,
+        tabName: `Katalog Barang Hijab ${periode}`,
         isHijab: true
       }
     ];
@@ -1005,18 +1030,11 @@ export default function InventoryManager({
                   }}
                   className="bg-transparent font-bold text-slate-800 outline-none cursor-pointer pr-1 text-xs"
                 >
-                  <option value="default">Terkini (November 2026)</option>
-                  <option value="November">November 2026</option>
-                  <option value="Oktober">Oktober 2026</option>
-                  <option value="September">September 2026</option>
-                  <option value="Agustus">Agustus 2026</option>
-                  <option value="Juli">Juli 2026</option>
-                  <option value="Juni">Juni 2026</option>
-                  <option value="Mei">Mei 2026</option>
-                  <option value="April">April 2026</option>
-                  <option value="Maret">Maret 2026</option>
-                  <option value="Februari">Februari 2026</option>
-                  <option value="Januari">Januari 2026</option>
+                  {Array.from({ length: 12 }, (_, i) => periodeJakarta(-i)).map((periode, i) => (
+                    <option key={periode} value={i === 0 ? 'default' : periode}>
+                      {i === 0 ? `Terkini (${periode})` : periode}
+                    </option>
+                  ))}
                 </select>
               </div>
 
