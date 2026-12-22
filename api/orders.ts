@@ -154,9 +154,11 @@ function parseTanggal(sel: any): string {
 
 // Status dasbor mengikuti Sheet: Kolom K (STATUS KIRIM/TUNDA) +
 // Kolom M (NO RESI). Nilai K terverifikasi: KIRIM, kosong, RETUR, CANCEL.
+// Keputusan pemilik 22 Des 2026: KIRIM artinya Pesanan Dikirim, ada
+// resi atau belum (sama dengan Master Data Order Netlify).
 function statusDariSheet(statusK: string, resi: string): string {
   const k = statusK.trim().toUpperCase();
-  if (k === 'KIRIM') return resi.trim() ? 'Pesanan Dikirim' : 'Menunggu Pickup';
+  if (k === 'KIRIM') return 'Pesanan Dikirim';
   if (k === 'RETUR') return 'Returned';
   if (k === 'CANCEL') return 'Cancelled';
   return 'Menunggu Diproses'; // K kosong / nilai tak dikenal
