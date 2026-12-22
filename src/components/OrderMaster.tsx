@@ -147,6 +147,15 @@ export default function OrderMaster({
     return 'Menunggu Diproses'; 
   };
 
+  // STATUS CETAK LABEL: sudah dicetak bila pernah dicetak manual di browser
+  // ini (apex_printed_ids) ATAU status Sheet Kolom K KIRIM/RETUR
+  // (Pesanan Dikirim/Pesanan Retur) — keputusan pemilik 22 Des 2026.
+  const sudahDicetak = (order: any) => {
+    if (printedIds.includes(order.id)) return true;
+    const st = normalizeStatus(order.status);
+    return st === 'Pesanan Dikirim' || st === 'Pesanan Retur';
+  };
+
   const getCount = (statusName: string) => safeOrders.filter(o => normalizeStatus(o.status) === statusName).length;
   const validSemuaStatuses = ['Menunggu Diproses', 'Menunggu Dicetak', 'Menunggu Pickup', 'Pesanan Dikirim', 'Pesanan Selesai', 'Pesanan Disisihkan'];
   const totalSemuaCount = safeOrders.filter(o => validSemuaStatuses.includes(normalizeStatus(o.status))).length;
@@ -181,8 +190,8 @@ export default function OrderMaster({
     }
     
     // LOGIKA FILTER STATUS CETAK
-    if (advFilters.statusCetak === 'b_label' && printedIds.includes(order.id)) return false;
-    if (advFilters.statusCetak === 's_label' && !printedIds.includes(order.id)) return false;
+    if (advFilters.statusCetak === 'b_label' && sudahDicetak(order)) return false;
+    if (advFilters.statusCetak === 's_label' && !sudahDicetak(order)) return false;
 
     if (advFilters.searchQuery.trim() !== '') {
       const q = advFilters.searchQuery.toLowerCase();
@@ -541,8 +550,8 @@ export default function OrderMaster({
                 <div className="w-24 shrink-0 text-slate-500 font-medium pt-0.5">Status Cetak</div>
                 <div className="flex flex-wrap gap-x-3 gap-y-2 flex-1">
                   <FilterBtn category="statusCetak" value="Semua" label="Semua" />
-                  <FilterBtn category="statusCetak" value="b_label" label="Belum Dicetak (Label Pengiriman)" count={safeOrders.filter(o => !printedIds.includes(o.id)).length} />
-                  <FilterBtn category="statusCetak" value="s_label" label="Sudah Dicetak (Label Pengiriman)" count={safeOrders.filter(o => printedIds.includes(o.id)).length} />
+                  <FilterBtn category="statusCetak" value="b_label" label="Belum Dicetak (Label Pengiriman)" count={safeOrders.filter(o => !sudahDicetak(o)).length} />
+                  <FilterBtn category="statusCetak" value="s_label" label="Sudah Dicetak (Label Pengiriman)" count={safeOrders.filter(o => sudahDicetak(o)).length} />
                 </div>
               </div>
 
