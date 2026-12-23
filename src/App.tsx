@@ -147,7 +147,9 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const fetchBotOrdersRef = useRef<(() => Promise<boolean>) | null>(null);
+  const fetchBotOrdersRef = useRef<((paksaMintaToken?: boolean) => Promise<boolean>) | null>(null);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+  const sudahSinkronRef = useRef(false);
   const [globalToast, setGlobalToast] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
 
@@ -161,8 +163,8 @@ export default function App() {
     // tab Pesanan (rincian), lalu tersimpan di localStorage browser ini dan
     // tidak diminta lagi. Bila token tersimpan ditolak 401 tepat saat tab
     // Pesanan terbuka, minta sekali lagi.
-    const mintaTokenSekali = (pesan: string): string => {
-      if (tokenSudahDimintaRef.current) return '';
+    const mintaTokenSekali = (pesan: string, paksa = false): string => {
+      if (tokenSudahDimintaRef.current && !paksa) return '';
       tokenSudahDimintaRef.current = true;
       const token = (window.prompt(pesan) || '').trim();
       if (token) {
@@ -171,16 +173,20 @@ export default function App() {
       }
       return token;
     };
-    const fetchBotOrders = async (): Promise<boolean> => {
+    const fetchBotOrders = async (paksaMintaToken = false): Promise<boolean> => {
       try {
         let token = localStorage.getItem('dashboard_token') || '';
         const tokenDariSimpanan = !!token;
         if (!token) {
           if (activeTabRef.current === 'orders') {
-            token = mintaTokenSekali('Masukkan token dashboard Ranura untuk melihat rincian pesanan:');
+            token = mintaTokenSekali('Masukkan token dashboard Ranura untuk melihat rincian pesanan:', paksaMintaToken);
           }
           if (!token) return false; // diam: tanpa token tidak ada data, tanpa prompt
         }
+        // Indikator memuat hanya sebelum sinkron pertama berhasil / saat
+        // sinkron manual, supaya polling 3 detik tidak berkedip. Data yang
+        // sudah tampil tidak dikosongkan selama fetch.
+        if (!sudahSinkronRef.current || paksaMintaToken) setOrdersLoading(true);
         let response = await fetch('/api/orders', {
           headers: { 'X-Dashboard-Token': token },
         }).catch(() => null);
@@ -189,8 +195,8 @@ export default function App() {
           if (activeTabRef.current !== 'orders') return false; // diam di tab lain
           // Token lama dari simpanan yang ditolak: izinkan satu permintaan lagi.
           if (tokenDariSimpanan) tokenSudahDimintaRef.current = false;
-          const tokenBaru = mintaTokenSekali('Token dashboard tidak valid. Masukkan token yang benar:');
-          if (!tokenBaru) return false;
+          const tokenBaru = mintaTokenSekali('Token dashboard tidak valid. Masukkan token yang benar:', paksaMintaToken);
+          if (!tokenBaru) { setOrdersLoading(false); return false; }
           response = await fetch('/api/orders', {
             headers: { 'X-Dashboard-Token': tokenBaru },
           }).catch(() => null);
@@ -279,13 +285,17 @@ export default function App() {
               // Polling 3 detik: jangan render ulang bila isi server sama persis.
               return JSON.stringify(updatedOrders) === JSON.stringify(prevOrders) ? prevOrders : updatedOrders;
             });
+            sudahSinkronRef.current = true;
+            setOrdersLoading(false);
             setLastSyncAt(new Date());
             setSyncError(null);
             return true;
           }
         }
+        setOrdersLoading(false);
         return false;
       } catch (err) {
+        setOrdersLoading(false);
         return false;
       }
     };
@@ -358,7 +368,7 @@ export default function App() {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
-      const ok = fetchBotOrdersRef.current ? await fetchBotOrdersRef.current() : false;
+      const ok = fetchBotOrdersRef.current ? await fetchBotOrdersRef.current(true) : false;
       if (ok) {
         addLog('system', 'success', 'Sinkronisasi manual: data pesanan mengikuti Google Sheet.');
         showToast('Data pesanan sudah mengikuti Google Sheet.');
@@ -534,7 +544,7 @@ export default function App() {
             />
           )}
           {activeTab === 'dashboard' && <DashboardOverview orders={orders} logs={logs} inventory={inventory} onTriggerSync={handleTriggerSync} onSimulateOrder={handleSimulateNewOrder} isSyncing={isSyncing} />}
-          {activeTab === 'orders' && <OrderMaster orders={orders} inventory={inventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onUpdateOrderStatus={handleUpdateOrderStatus} onDeleteOrder={handleDeleteOrder} onAddLog={addLog} onTriggerSync={handleTriggerSync} isSyncing={isSyncing} lastSyncAt={lastSyncAt} syncError={syncError} />}
+          {activeTab === 'orders' && <OrderMaster orders={orders} inventory={inventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onUpdateOrderStatus={handleUpdateOrderStatus} onDeleteOrder={handleDeleteOrder} onAddLog={addLog} onTriggerSync={handleTriggerSync} isSyncing={isSyncing} ordersLoading={ordersLoading} lastSyncAt={lastSyncAt} syncError={syncError} />}
           {activeTab === 'integrations' && <Integrations configs={configs} onSaveConfig={handleSaveConfig} onAddLog={addLog} logs={logs} inventory={inventory} orders={orders} shopeeAccounts={shopeeAccounts} setShopeeAccounts={setShopeeAccounts} tiktokAccounts={tiktokAccounts} setTiktokAccounts={setTiktokAccounts} googleSheets={googleSheets} setGoogleSheets={setGoogleSheets} onUpdateStock={handleUpdateStock} onReplaceInventory={setInventory} onAddOrder={handleAddOrder} onAddOrdersBatch={handleAddOrdersBatch} onSyncOrders={handleSyncOrdersFromSheet} />}
           {activeTab === 'inventory' && <InventoryManager inventory={inventory} onReplaceInventory={setInventory} shopeeAccounts={shopeeAccounts} tiktokAccounts={tiktokAccounts} googleSheets={googleSheets} onUpdateStock={handleUpdateStock} onAddLog={addLog} />}
           {activeTab === 'finance' && <FinanceCenter orders={orders} transactions={transactions} setTransactions={setTransactions} invoices={invoices} setInvoices={setInvoices} budgets={budgets} setBudgets={setBudgets} onAddLog={addLog} />}
