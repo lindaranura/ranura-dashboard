@@ -14,6 +14,7 @@ export default function OrderMaster({
   onDeleteOrder,
   onTriggerSync,
   isSyncing,
+  ordersLoading,
   lastSyncAt,
   syncError
 }: any) {
@@ -680,7 +681,7 @@ export default function OrderMaster({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredOrders.length === 0 ? (
-                    <tr><td colSpan={9} className="px-4 py-16 text-center text-slate-400 font-medium">Data tidak ditemukan dengan filter tersebut.</td></tr>
+                    <tr><td colSpan={9} className="px-4 py-16 text-center text-slate-400 font-medium">{(ordersLoading || isSyncing) ? (<span className="inline-flex items-center gap-2"><RefreshCw className="h-4 w-4 animate-spin" /> Memuat pesanan dari Google Sheet…</span>) : 'Data tidak ditemukan dengan filter tersebut.'}</td></tr>
                   ) : (
                     filteredOrders.map((order: any) => {
                       const safeId = String(order?.id || Math.random());
