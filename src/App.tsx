@@ -32,6 +32,7 @@ import {
 // Components — Sidebar dimuat statis (kerangka aplikasi);
 // kesembilan modul tab dimuat malas (lazy) agar bundle awal lebih kecil.
 import Sidebar from './components/Sidebar';
+import LoginGate, { TombolKeluar } from './components/LoginGate';
 const Beranda = lazy(() => import('./components/Beranda'));
 const DashboardOverview = lazy(() => import('./components/DashboardOverview'));
 const OrderMaster = lazy(() => import('./components/OrderMaster'));
@@ -484,6 +485,7 @@ export default function App() {
   const unreadChatCount = chatThreads.filter((t: any) => t.unread).length;
 
   return (
+    <LoginGate>
     <div id="ranura-mfg-viewport-wrapper" className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden relative">
       <Sidebar 
         activeTab={activeTab} 
@@ -511,6 +513,7 @@ export default function App() {
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping"></span>
               <span className="text-xs font-semibold text-slate-700 tracking-tight">API GATEWAY: ONLINE</span>
             </div>
+            <TombolKeluar />
           </div>
         </header>
 
@@ -561,5 +564,6 @@ export default function App() {
         </main>
       </div>
     </div>
+    </LoginGate>
   );
 }

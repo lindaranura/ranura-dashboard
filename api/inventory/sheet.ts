@@ -1,5 +1,6 @@
 import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json' with { type: 'json' };
 import { MasterStok, cariMaster, namaTab, parseMasterStok, resolvePeriode } from './_master.js';
+import { sesiAtauTokenValid } from '../_auth.js';
 
 // Stok Barang dari banyak Sheet master (env STOCK_MASTER_SHEETS; lihat
 // _master.ts). Periode katalog dihitung ulang tiap request menurut
@@ -103,12 +104,30 @@ async function fetchMaster(master: MasterStok, periode: string) {
 }
 
 export default async function handler(req: any, res: any) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // CORS hanya same-origin; data stok tidak lagi terbuka tanpa masuk.
+  const origin = req.headers?.origin;
+  const host = req.headers?.host;
+  if (typeof origin === 'string' && typeof host === 'string') {
+    try {
+      if (new URL(origin).host === host) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+    } catch { /* origin tidak valid: tanpa CORS */ }
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Dashboard-Token, Authorization');
+  res.setHeader('Cache-Control', 'private, no-store');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
+  }
+  if (req.method !== 'GET') {
+    return res.status(405).json({ error: 'Method tidak didukung' });
+  }
+  // Sesi login ATAU token dashboard lama (jalur cadangan tim).
+  if (!sesiAtauTokenValid(req)) {
+    return res.status(401).json({ error: 'Belum masuk. Login dashboard atau token dashboard tidak valid.' });
   }
 
   try {

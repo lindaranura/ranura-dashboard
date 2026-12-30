@@ -125,7 +125,12 @@ export default function InventoryManager({
       // Satu jalur: endpoint server membaca semua master dari env
       // STOCK_MASTER_SHEETS dan menghitung periode Jakarta tiap request,
       // jadi polling melewati pergantian bulan mengikuti bulan baru.
-      const res = await fetch(`/api/inventory/sheet?id=all&month=${encodeURIComponent(monthToSync)}&t=${Date.now()}`);
+      // Sesi login terkirim otomatis sebagai cookie same-origin; token
+      // dashboard lama ikut dikirim bila tersimpan (jalur cadangan tim).
+      const tokenTersimpan = localStorage.getItem('dashboard_token') || '';
+      const res = await fetch(`/api/inventory/sheet?id=all&month=${encodeURIComponent(monthToSync)}&t=${Date.now()}`, {
+        headers: tokenTersimpan ? { 'X-Dashboard-Token': tokenTersimpan } : undefined,
+      });
       const body = await res.json().catch(() => null);
       if (!res.ok || !body || !Array.isArray(body.items)) {
         const pesan = body?.warnings?.join('; ') || body?.error || `endpoint stok HTTP ${res.status}`;
@@ -186,17 +191,21 @@ export default function InventoryManager({
       const key = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `mutasi-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
       pendingMutasiRef.current = { signature, key };
     }
-    let token = localStorage.getItem('dashboard_token') || '';
-    if (!token) {
-      token = (window.prompt('Masukkan token dashboard untuk mencatat barang masuk/keluar ke Google Sheet:') || '').trim();
-      if (!token) throw new Error('Token dashboard belum dimasukkan; mutasi tidak ditulis ke Sheet.');
-      localStorage.setItem('dashboard_token', token);
-    }
-    const res = await fetch('/api/inventory/update-stock', {
+    // Sesi login (cookie) cukup; token lama hanya jalur cadangan bila
+    // server menolak 401 (mis. sesi kedaluwarsa).
+    const kirim = (token: string) => fetch('/api/inventory/update-stock', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Dashboard-Token': token },
-      body: JSON.stringify({ ...payload, idempotencyKey: pendingMutasiRef.current.key }),
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Dashboard-Token': token } : {}) },
+      body: JSON.stringify({ ...payload, idempotencyKey: pendingMutasiRef.current!.key }),
     });
+    let res = await kirim(localStorage.getItem('dashboard_token') || '');
+    if (res.status === 401) {
+      localStorage.removeItem('dashboard_token');
+      const token = (window.prompt('Sesi login tidak berlaku. Masukkan token dashboard untuk mencatat barang masuk/keluar ke Google Sheet:') || '').trim();
+      if (!token) throw new Error('Belum masuk dan token dashboard belum dimasukkan; mutasi tidak ditulis ke Sheet.');
+      localStorage.setItem('dashboard_token', token);
+      res = await kirim(token);
+    }
     const data = await res.json().catch(() => null);
     if (res.status === 401) localStorage.removeItem('dashboard_token');
     if (!res.ok || !data?.success) {
