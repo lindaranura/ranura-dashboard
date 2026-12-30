@@ -1,7 +1,8 @@
 import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json' with { type: 'json' };
 
-const SWIMWEAR_ID = '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
-const HIJAB_ID = '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';
+// ID dari env bila terisi; literal lama hanya fallback (temuan lama, di luar cakupan).
+const SWIMWEAR_ID = process.env.STOCK_SWIMWEAR_SPREADSHEET_ID || '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
+const HIJAB_ID = process.env.STOCK_HIJAB_SPREADSHEET_ID || '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';
 
 
 const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
@@ -44,6 +45,11 @@ async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
   const text = await res.text();
   const jsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
   const data = JSON.parse(jsonStr);
+  // Tab belum ada / GViz error: jangan diam-diam mengembalikan snapshot lama.
+  if (data.status === 'error' || !data.table) {
+    const pesan = data.errors?.[0]?.detailed_message || data.errors?.[0]?.message || 'tab tidak ditemukan';
+    throw new Error(`Tab "${tabName}" gagal dibaca: ${pesan}`);
+  }
   const rows = data.table?.rows || [];
 
   // Base map from all 313 products filtered by sheet
@@ -134,12 +140,21 @@ export default async function handler(req: any, res: any) {
     const month = (req.query?.month as string) || 'default';
 
     if (!requestedId || requestedId === 'all') {
-      const [swimwear, hijab] = await Promise.all([
-        fetchFromGViz(SWIMWEAR_ID, month).catch(e => { console.warn(e); return []; }),
-        fetchFromGViz(HIJAB_ID, month).catch(e => { console.warn(e); return []; })
-      ]);
-      const merged = [...swimwear, ...hijab];
-      return res.status(200).json(merged);
+      const sumber = [
+        { nama: 'Ranura Swimwear', id: SWIMWEAR_ID },
+        { nama: 'Ranura Hijab & Rosal', id: HIJAB_ID },
+      ];
+      const hasil = await Promise.all(sumber.map(async (s) => {
+        try { return { nama: s.nama, items: await fetchFromGViz(s.id, month), error: null as string | null }; }
+        catch (e: any) { return { nama: s.nama, items: [] as any[], error: e?.message || String(e) }; }
+      }));
+      const warnings = hasil.filter(h => h.error).map(h => `${h.nama}: ${h.error}`);
+      const merged = hasil.flatMap(h => h.items);
+      const periode = resolvePeriode(month);
+      if (warnings.length === sumber.length) {
+        return res.status(502).json({ error: `Semua sumber stok gagal dibaca (${periode}).`, warnings, periode });
+      }
+      return res.status(200).json({ items: merged, warnings, periode, syncedAt: new Date().toISOString() });
     } else {
       const items = await fetchFromGViz(requestedId, month);
       return res.status(200).json(items);
