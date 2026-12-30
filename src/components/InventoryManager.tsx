@@ -95,6 +95,8 @@ export default function InventoryManager({
   const [toast, setToast] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<{ title?: string, message: string, type: 'success' | 'error' | 'info' | 'warning' } | null>(null);
   const [isSyncingFromSheet, setIsSyncingFromSheet] = useState(false);
+  const [lastStockSyncAt, setLastStockSyncAt] = useState<string | null>(null);
+  const [stockSyncWarnings, setStockSyncWarnings] = useState<string[]>([]);
   const [activeCatalogMonth, setActiveCatalogMonth] = useState<string>('default');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'swimwear' | 'hijab'>('all');
@@ -124,14 +126,19 @@ export default function InventoryManager({
       itemsMap.set(it.name.trim().toUpperCase(), it);
     });
 
+    const gagalSumber: string[] = [];
     for (const s of sheetConfigs) {
       try {
         const url = `https://docs.google.com/spreadsheets/d/${s.id}/gviz/tq?sheet=${encodeURIComponent(s.tabName)}&tqx=out:json`;
         const res = await fetch(url);
-        if (!res.ok) continue;
+        if (!res.ok) { gagalSumber.push(`${s.name}: tab "${s.tabName}" HTTP ${res.status}`); continue; }
         const text = await res.text();
         const jsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
         const data = JSON.parse(jsonStr);
+        if (data.status === 'error' || !data.table) {
+          gagalSumber.push(`${s.name}: tab "${s.tabName}" gagal dibaca`);
+          continue;
+        }
         const rows = data.table?.rows || [];
 
         // Read all rows starting from 0 to capture every product
@@ -198,58 +205,77 @@ export default function InventoryManager({
             itemsMap.set(key, newItem);
           }
         }
-      } catch (err) {
-        console.warn(`Direct fetch failed for ${s.name}:`, err);
+      } catch (err: any) {
+        gagalSumber.push(`${s.name}: ${err?.message || 'gagal dibaca'}`);
       }
     }
+    if (gagalSumber.length === sheetConfigs.length) {
+      throw new Error(gagalSumber.join('; '));
+    }
+    if (gagalSumber.length > 0) setStockSyncWarnings(gagalSumber);
     return Array.from(itemsMap.values());
   };
 
-  const handleSyncFromGoogleSheet = async (monthToSync: string = activeCatalogMonth) => {
+  const handleSyncFromGoogleSheet = async (monthToSync: string = activeCatalogMonth, senyap = false) => {
     setIsSyncingFromSheet(true);
     const monthLabel = monthToSync === 'default' ? 'Terkini' : monthToSync;
-    setToastMessage({ 
-      type: 'info', 
-      title: 'Menarik Data...', 
-      message: `Sedang mensinkronkan data inventaris ${monthLabel} dari Ranura Swimwear & Ranura Hijab...` 
+    if (!senyap) setToastMessage({
+      type: 'info',
+      title: 'Menarik Data...',
+      message: `Sedang mensinkronkan data inventaris ${monthLabel} dari Ranura Swimwear & Ranura Hijab...`
     });
     try {
       let allData: any[] = [];
-      // 1. Try local/server backend endpoint first
+      let warnings: string[] = [];
+      let backendGagal = '';
       try {
         const res = await fetch(`/api/inventory/sheet?id=all&month=${encodeURIComponent(monthToSync)}&t=${Date.now()}`);
-        if (res.ok) {
-          const contentType = res.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            allData = await res.json();
-          }
+        const contentType = res.headers.get('content-type') || '';
+        const body = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+        if (res.ok && body) {
+          allData = Array.isArray(body) ? body : (body.items || []);
+          warnings = Array.isArray(body?.warnings) ? body.warnings : [];
+        } else if (body?.warnings?.length) {
+          backendGagal = body.warnings.join('; ');
+        } else {
+          backendGagal = `endpoint stok HTTP ${res.status}`;
         }
-      } catch (e) {
-        console.warn('Backend unavailable, will use direct Google Sheets fetch:', e);
+      } catch (e: any) {
+        backendGagal = e?.message || 'endpoint stok tidak terjangkau';
       }
 
-      // 2. Direct fallback to Google Sheets GViz API (works on Vercel static deployment)
+      // Jalur langsung GViz hanya bila endpoint gagal total; kegagalannya tetap dilaporkan.
       if (!allData || allData.length === 0) {
-        console.log('Fetching live data directly from Google Sheets GViz...');
         allData = await fetchPublicSheets(monthToSync);
+        if (backendGagal) warnings = [`Jalur server gagal (${backendGagal}); memakai jalur langsung Google Sheet.`];
       }
-      
+
       if (allData && allData.length > 0 && onReplaceInventory) {
         onReplaceInventory(allData);
         localStorage.setItem('apex_inventory', JSON.stringify(allData));
+        setStockSyncWarnings(warnings);
+        if (warnings.length === 0) {
+          setLastStockSyncAt(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false }));
+        }
         const totalIn = allData.reduce((s, i) => s + (i.stockIn || 0), 0);
         const totalOut = allData.reduce((s, i) => s + (i.stockOut || 0), 0);
-        setToastMessage({ 
-          type: 'success', 
-          title: 'Sinkronisasi Sukses', 
-          message: `Berhasil menarik ${allData.length} produk (${totalIn} masuk, ${totalOut} keluar) dari 2 Google Sheets.` 
+        if (!senyap) setToastMessage(warnings.length > 0 ? {
+          type: 'warning',
+          title: 'Sinkronisasi Sebagian',
+          message: warnings.join(' ')
+        } : {
+          type: 'success',
+          title: 'Sinkronisasi Sukses',
+          message: `Berhasil menarik ${allData.length} produk (${totalIn} masuk, ${totalOut} keluar) dari 2 Google Sheets.`
         });
-        onAddLog('system', 'success', `Inventaris diperbarui secara live dari Google Sheets: ${allData.length} barang fisik (Total Masuk: ${totalIn} pcs, Total Keluar: ${totalOut} pcs).`);
+        onAddLog('system', warnings.length > 0 ? 'warning' : 'success', `Inventaris diperbarui dari Google Sheets: ${allData.length} barang.${warnings.length ? ' Peringatan: ' + warnings.join(' ') : ''}`);
       } else {
-        throw new Error('Data inventaris sheet kosong.');
+        throw new Error(backendGagal || 'Data inventaris sheet kosong.');
       }
     } catch (err: any) {
-      setToastMessage({ type: 'error', title: 'Gagal Sinkronisasi', message: err.message });
+      // Data tampil tidak dikosongkan; kegagalan menetap di banner.
+      setStockSyncWarnings([err.message]);
+      if (!senyap) setToastMessage({ type: 'error', title: 'Gagal Sinkronisasi', message: err.message });
       onAddLog('system', 'error', `Gagal menarik data dari Sheet: ${err.message}`);
     } finally {
       setIsSyncingFromSheet(false);
@@ -257,13 +283,16 @@ export default function InventoryManager({
   };
 
   // Auto-sync from Google Sheets on initial load if inventory has mock items or is empty or has zero movements
+  // Selalu tarik stok akhir Sheet saat menu dibuka (data tersimpan browser
+  // tidak lagi menghalangi), lalu polling senyap 45 detik selagi menu terbuka.
   React.useEffect(() => {
-    const totalIn = inventory.reduce((s, i) => s + (i.stockIn || 0), 0);
-    const totalOut = inventory.reduce((s, i) => s + (i.stockOut || 0), 0);
-    if (!inventory || inventory.length <= 10 || inventory.some(i => i.id === 'prod-1' || i.id === 'prod-2') || (totalIn === 0 && totalOut === 0)) {
-      handleSyncFromGoogleSheet('default');
-    }
-  }, []);
+    handleSyncFromGoogleSheet(activeCatalogMonth, true);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') handleSyncFromGoogleSheet(activeCatalogMonth, true);
+    }, 45000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCatalogMonth]);
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3500); };
 
@@ -765,6 +794,14 @@ export default function InventoryManager({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {(stockSyncWarnings.length > 0 || lastStockSyncAt) && (
+        <div className={`rounded-xl border px-4 py-3 text-xs ${stockSyncWarnings.length > 0 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+          {stockSyncWarnings.length > 0
+            ? <>Stok mungkin belum terkini: {stockSyncWarnings.join(' ')}{lastStockSyncAt ? ` Terakhir sinkron penuh pukul ${lastStockSyncAt} WIB.` : ''}</>
+            : <>Stok mengikuti stok akhir Google Sheet katalog {resolvePeriode(activeCatalogMonth)}; terakhir sinkron pukul {lastStockSyncAt} WIB, update otomatis tiap 45 detik.</>}
+        </div>
+      )}
 
       {/* Header */}
       <div id="inventory-header" className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-6">
