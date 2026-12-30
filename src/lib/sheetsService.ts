@@ -229,80 +229,7 @@ export const importInventoryFromSheets = async (
   return items;
 };
 
-// 4. Export stock transaction/movement logs to a separate sheet "Log Mutasi Stok"
-export const exportMovementsToSheets = async (
-  token: string,
-  spreadsheetId: string,
-  movements: any[]
-): Promise<void> => {
-  // Try to create the sheet "Log Mutasi Stok" first (ignore error if it already exists)
-  try {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requests: [
-            {
-              addSheet: {
-                properties: {
-                  title: 'Log Mutasi Stok',
-                  gridProperties: {
-                    frozenRowCount: 1,
-                  }
-                }
-              }
-            }
-          ]
-        }),
-      }
-    );
-  } catch (e) {
-    // Already exists or other non-blocking issue
-    console.log('Sheet creation skipped or already exists', e);
-  }
-
-  // Now, update values in 'Log Mutasi Stok'
-  const range = "'Log Mutasi Stok'!A1:H1500";
-  const headers = ['ID Mutasi', 'SKU', 'Nama Produk', 'Tanggal', 'Tipe', 'Jumlah', 'Referensi', 'Operator'];
-  const rows = movements.map(m => [
-    m.id,
-    m.sku,
-    m.productName,
-    m.date,
-    m.type === 'in' ? 'Stok Masuk' : 'Stok Keluar',
-    m.qty,
-    m.reference,
-    m.operator || 'Sistem'
-  ]);
-
-  const response = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueInputOption=USER_ENTERED`,
-    {
-      method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        range,
-        majorDimension: 'ROWS',
-        values: [headers, ...rows],
-      }),
-    }
-  );
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gagal mengekspor Log Mutasi ke Google Sheets: ${errText}`);
-  }
-};
-
-// 5. Export orders to 'Data Order' sheet
+// 4. Export orders to 'Data Order' sheet
 export const exportOrdersToSheets = async (
   token: string,
   spreadsheetId: string,
@@ -375,7 +302,7 @@ export const exportOrdersToSheets = async (
   }
 };
 
-// 6. Import orders from 'Data Order' sheet
+// 5. Import orders from 'Data Order' sheet
 export const importOrdersFromSheets = async (
   token: string,
   spreadsheetId: string

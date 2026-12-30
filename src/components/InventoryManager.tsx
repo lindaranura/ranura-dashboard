@@ -7,7 +7,6 @@ import {
   Cpu, 
   Activity, 
   Wrench, 
-  TrendingUp, 
   AlertTriangle,
   Plus, 
   Minus,
@@ -15,22 +14,17 @@ import {
   RefreshCw,
   Gauge,
   Info,
-  FileSpreadsheet,
+  Check,
   Calendar,
-  Filter,
   ArrowUpRight,
   ArrowDownLeft,
-  Check,
   Download,
   Search
 } from 'lucide-react';
 import Barcode from 'react-barcode';
 import { motion, AnimatePresence } from 'motion/react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
 import { ProductionItem, WarehouseZone } from '../types';
 import { INITIAL_WAREHOUSE_ZONES } from '../data/mockData';
-import { generateHistoricalMovements, StockMovement } from '../data/stockMovementGenerator';
-import { exportMovementsToSheets, getCachedToken } from '../lib/sheetsService';
 
 interface InventoryProps {
   inventory: ProductionItem[];
@@ -88,15 +82,6 @@ export default function InventoryManager({
   const spreadsheetUrl = localStorage.getItem('apex_sheets_spreadsheet_url');
   const spreadsheetTitle = localStorage.getItem('apex_sheets_spreadsheet_title') || 'Ranura Berkah Abadi - Sinkronisasi Stok';
 
-  // Date Filter & Log States
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}`;
-  });
-  const [selectedPeriod, setSelectedPeriod] = useState<'perhari' | 'perminggu' | 'perbulan'>('perhari');
-  const [selectedSku, setSelectedSku] = useState<string>('all');
-  const [isExportingLogs, setIsExportingLogs] = useState<boolean>(false);
-  const [logsExportFeedback, setLogsExportFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<{ title?: string, message: string, type: 'success' | 'error' | 'info' | 'warning' } | null>(null);
   const [isSyncingFromSheet, setIsSyncingFromSheet] = useState(false);
@@ -224,11 +209,6 @@ export default function InventoryManager({
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3500); };
 
-  // Custom stock movements recorded via local form
-  const [customMovements, setCustomMovements] = useState<StockMovement[]>(() => {
-    const saved = localStorage.getItem('apex_custom_movements');
-    return saved ? JSON.parse(saved) : [];
-  });
 
   // State for Stock Transaction Form
   const [selectedItem, setSelectedItem] = useState<string>(inventory[0]?.id || '');
@@ -239,177 +219,7 @@ export default function InventoryManager({
   const [keterangan, setKeterangan] = useState<string>('PRODUKSI');
   const [platform, setPlatform] = useState<string>('BERDU');
   const [catatan, setCatatan] = useState<string>('');
-  const [reference, setReference] = useState<string>(''); // Kept for historical type
   const [operator, setOperator] = useState<string>('Fachrie (Gudang)');
-
-  // Load/Generate historical movements once
-  const historicalMovements = useMemo(() => {
-    return generateHistoricalMovements(inventory);
-  }, [inventory]);
-
-  // Merge custom and historical movements
-  const allMovements = useMemo(() => {
-    return [...customMovements, ...historicalMovements];
-  }, [customMovements, historicalMovements]);
-
-  // Generate last 24 months options
-  const monthOptions = useMemo(() => {
-    const opts = [];
-    const d = new Date();
-    for (let i = 0; i < 24; i++) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      opts.push(`${y}-${m}`);
-      d.setMonth(d.getMonth() - 1);
-    }
-    return opts;
-  }, []);
-
-  // Filter movements
-  const filteredMovements = useMemo(() => {
-    const filtered = allMovements.filter(m => {
-      const matchesSku = selectedSku === 'all' || m.sku === selectedSku;
-      const matchesMonth = m.date.startsWith(selectedMonth);
-      return matchesSku && matchesMonth;
-    });
-    return filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [allMovements, selectedSku, selectedMonth]);
-
-  // KPI calculations for filtered set
-  const totalStockInFiltered = useMemo(() => {
-    return filteredMovements.filter(m => m.type === 'in').reduce((sum, m) => sum + m.qty, 0);
-  }, [filteredMovements]);
-
-  const totalValueInFiltered = useMemo(() => {
-    return filteredMovements.filter(m => m.type === 'in').reduce((sum, m) => {
-      const item = inventory.find(i => i.sku === m.sku);
-      return sum + (m.qty * (item?.buyPrice || 0));
-    }, 0);
-  }, [filteredMovements, inventory]);
-
-  const totalStockOutFiltered = useMemo(() => {
-    return filteredMovements.filter(m => m.type === 'out').reduce((sum, m) => sum + m.qty, 0);
-  }, [filteredMovements]);
-
-  const totalValueOutFiltered = useMemo(() => {
-    return filteredMovements.filter(m => m.type === 'out').reduce((sum, m) => {
-      const item = inventory.find(i => i.sku === m.sku);
-      return sum + (m.qty * (item?.sellPrice || 0));
-    }, 0);
-  }, [filteredMovements, inventory]);
-
-  // Weekly summary
-  const weeklyTrends = useMemo(() => {
-    const weeks = Array(4).fill(0).map(() => ({ stockIn: 0, stockOut: 0 }));
-    filteredMovements.forEach(m => {
-      const day = parseInt(m.date.split('-')[2], 10);
-      let weekIdx = 0;
-      if (day > 7 && day <= 14) weekIdx = 1;
-      else if (day > 14 && day <= 21) weekIdx = 2;
-      else if (day > 21) weekIdx = 3;
-      
-      if (m.type === 'in') {
-        weeks[weekIdx].stockIn += m.qty;
-      } else {
-        weeks[weekIdx].stockOut += m.qty;
-      }
-    });
-    return weeks;
-  }, [filteredMovements]);
-
-  // Monthly summary
-
-  const handleExportLogToSheets = async () => {
-    setIsExportingLogs(true);
-    try {
-      const spreadsheetId = googleSheets && googleSheets.length > 0 ? googleSheets[0].spreadsheetId : null;
-      if (!spreadsheetId) throw new Error("Belum ada Google Sheet yang terhubung.");
-      
-      const token = getCachedToken();
-      if (!token) throw new Error("Akses token tidak ditemukan.");
-
-      onAddLog('system', 'info', `Memulai ekspor ${filteredMovements.length} baris log mutasi stok ke Google Sheets...`);
-      await exportMovementsToSheets(spreadsheetId, token, filteredMovements);
-      
-      setToastMessage({ type: 'success', title: 'Ekspor Mutasi Sukses', message: `Sukses mengekspor ${filteredMovements.length} log mutasi ke tab "Log Mutasi Stok" Google Sheet!` });
-      onAddLog('system', 'success', `Ekspor Log Mutasi Sukses: ${filteredMovements.length} baris mutasi disinkronkan ke Google Sheet.`);
-    } catch (err: any) {
-      console.error(err);
-      setToastMessage({ type: 'error', title: 'Ekspor Gagal', message: err.message });
-    } finally {
-      setIsExportingLogs(false);
-    }
-  };
-
-  const weeklySummary = useMemo(() => {
-    const summary = [
-      { name: 'Minggu 1', stockIn: 0, stockOut: 0 },
-      { name: 'Minggu 2', stockIn: 0, stockOut: 0 },
-      { name: 'Minggu 3', stockIn: 0, stockOut: 0 },
-      { name: 'Minggu 4', stockIn: 0, stockOut: 0 }
-    ];
-    filteredMovements.forEach(m => {
-      const date = new Date(m.date);
-      const weekIndex = Math.min(Math.floor((date.getDate() - 1) / 7), 3);
-      if (m.type === 'in') summary[weekIndex].stockIn += m.qty;
-      if (m.type === 'out') summary[weekIndex].stockOut += m.qty;
-    });
-    return summary;
-  }, [filteredMovements]);
-
-  const monthlySummary = useMemo(() => {
-    let stockIn = 0;
-    let stockOut = 0;
-    filteredMovements.forEach(m => {
-      if (m.type === 'in') stockIn += m.qty;
-      else stockOut += m.qty;
-    });
-    return { stockIn, stockOut };
-  }, [filteredMovements]);
-
-  const handleExportLogsCSV = () => {
-    const headers = 'ID Mutasi,Tanggal,Tipe,SKU,Nama Produk,Qty,Referensi,Operator\n';
-    const rows = filteredMovements.map(m => `${m.id},${m.date},${m.type === 'in' ? 'Masuk' : m.type === 'initial' ? 'Stok Awal' : 'Keluar'},${m.sku},"${m.productName}",${m.qty},"${m.reference}","${m.operator}"`).join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `log_mutasi_stok_${selectedMonth}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    onAddLog('system', 'success', `Log mutasi stok bulan ${selectedMonth} berhasil diekspor ke CSV.`);
-  };
-
-  const handleExportLogsToSheets = async () => {
-    try {
-      const token = getCachedToken();
-      if (!token) throw new Error("Google Token tidak ditemukan. Harap putuskan lalu hubungkan ulang Google API di Pengaturan.");
-      if (!spreadsheetId) throw new Error("ID Google Sheet tidak ditemukan. Harap masukkan di pengaturan Integrasi.");
-      if (filteredMovements.length === 0) throw new Error("Tidak ada log mutasi pada periode yang dipilih untuk diekspor.");
-
-      setIsExportingLogs(true);
-      onAddLog('system', 'info', `Memulai ekspor ${filteredMovements.length} baris log mutasi stok ke Google Sheets...`);
-      await exportMovementsToSheets(token, spreadsheetId, filteredMovements);
-      onAddLog('system', 'success', `Ekspor Log Mutasi Sukses: ${filteredMovements.length} baris mutasi disinkronkan ke Google Sheet.`);
-      
-      setLogsExportFeedback({
-        type: 'success',
-        message: `Sukses mengekspor ${filteredMovements.length} log mutasi ke tab "Log Mutasi Stok" Google Sheet!`
-      });
-      setTimeout(() => setLogsExportFeedback(null), 5000);
-    } catch (err: any) {
-      onAddLog('system', 'error', `Gagal ekspor log ke Google Sheets: ${err.message}`);
-      setLogsExportFeedback({
-        type: 'error',
-        message: err.message
-      });
-      setTimeout(() => setLogsExportFeedback(null), 5000);
-    } finally {
-      setIsExportingLogs(false);
-    }
-  };
 
   const swimwearCount = useMemo(() => {
     return inventory.filter(i => 
@@ -505,23 +315,6 @@ export default function InventoryManager({
       const nextStock = item.stock + productionQty;
       const nextStockIn = (item.stockIn || 0) + productionQty;
       onUpdateStock(selectedItemForProd, nextStock, nextStockIn, item.stockOut, item.initialStock);
-      const newMovement: StockMovement = {
-        id: `mvt-prod-${Date.now()}`,
-        itemId: selectedItemForProd,
-        productName: item.name,
-        sku: item.sku,
-        date: tanggalJakartaInput(),
-        type: 'in',
-        qty: productionQty,
-        reference: `Produksi Batch Jalur Utama`,
-        operator: 'Hendra (QC & Finishing)',
-        balanceAfter: nextStock
-      };
-      setCustomMovements(prev => {
-        const nextCustom = [newMovement, ...prev];
-        localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
-        return nextCustom;
-      });
       onAddLog('system', 'success', `Produksi Batch tercatat di Sheet master ${hasil.master} tab "${hasil.targetSheetName}"${hasil.duplicate ? ' (sudah tercatat sebelumnya, tidak dobel)' : ''}: ${productionQty} ${item.unit} ${item.name}.`);
       setToastMessage({ type: 'success', title: 'Barang Masuk Tercatat di Sheet', message: `${productionQty} ${item.unit} ${item.name} masuk tab "${hasil.targetSheetName}". Stok akhir mengikuti Sheet pada sinkron berikutnya (maks 45 detik).` });
       handleSyncFromGoogleSheet(activeCatalogMonth, true);
@@ -568,21 +361,6 @@ export default function InventoryManager({
     if (transactionType === 'initial') {
       const nextStock = transactionQty + (item.stockIn ?? 0) - (item.stockOut ?? 0);
       onUpdateStock(selectedItem, nextStock, item.stockIn, item.stockOut, transactionQty);
-      const newMovement: StockMovement = {
-        id: `mvt-custom-${Date.now()}`,
-        itemId: selectedItem,
-        productName: item.name,
-        sku: item.sku,
-        date: tanggalJakartaInput(),
-        type: 'initial',
-        qty: transactionQty,
-        reference: reference || 'Penyesuaian Stok Awal',
-        operator: operator || 'Gudang',
-        balanceAfter: nextStock
-      };
-      const nextCustom = [newMovement, ...customMovements];
-      setCustomMovements(nextCustom);
-      localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
       onAddLog('system', 'warning', `Update Stok Awal LOKAL saja (tidak ditulis ke Google Sheet): ${item.name} (${item.sku}) diset ke ${transactionQty}.`);
       setToastMessage({ type: 'warning', title: 'Stok Awal Diperbarui (Lokal Saja)', message: `${item.name} stok awal ${transactionQty} hanya di dashboard; Google Sheet tidak berubah dan sinkron berikutnya mengikuti Sheet.` });
       setTransactionQty(0);
@@ -626,21 +404,6 @@ export default function InventoryManager({
       }
       onUpdateStock(selectedItem, nextStock, nextStockIn, nextStockOut, item.initialStock);
 
-      const newMovement: StockMovement = {
-        id: `mvt-custom-${Date.now()}`,
-        itemId: selectedItem,
-        productName: item.name,
-        sku: item.sku,
-        date: tanggalJakartaInput(),
-        type: transactionType === 'in' ? 'in' : 'out',
-        qty: transactionQty,
-        reference: reference || (transactionType === 'in' ? 'Barang Masuk Manual' : 'Barang Keluar Manual'),
-        operator: operator || 'Gudang',
-        balanceAfter: nextStock
-      };
-      const nextCustom = [newMovement, ...customMovements];
-      setCustomMovements(nextCustom);
-      localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
 
       onAddLog('system', transactionType === 'in' ? 'success' : 'warning', `Transaksi Stok (${transactionType === 'in' ? 'Masuk' : 'Keluar'}) tercatat di Sheet master ${hasil.master} tab "${hasil.targetSheetName}"${hasil.duplicate ? ' (sudah tercatat sebelumnya, tidak dobel)' : ''}: ${item.name} ${transactionType === 'in' ? '+' : '-'}${transactionQty} ${item.unit}.`);
       setToastMessage({ type: 'success', title: 'Tercatat di Google Sheet', message: `${item.name} ${transactionType === 'in' ? 'masuk (+)' : 'keluar (-)'} ${transactionQty} di tab "${hasil.targetSheetName}". Stok akhir mengikuti Sheet pada sinkron berikutnya (maks 45 detik).` });
@@ -1535,343 +1298,6 @@ export default function InventoryManager({
         </div>
       </div>
 
-      {/* Laporan Mutasi & Pergerakan Stok (Date Filtered - 2 Years Back) */}
-      <div id="historical-stock-reports" className="p-6 bg-white border border-slate-200 rounded-2xl shadow-sm space-y-6">
-        
-        {/* Report Section Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-5">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
-                <Calendar className="h-4.5 w-4.5" />
-              </span>
-              <h3 className="text-base font-bold text-slate-900">Analisa & Mutasi Log Stok</h3>
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Pantau total unit masuk (inflow) vs keluar (outflow) harian, mingguan, dan bulanan hingga 2 tahun terakhir.
-            </p>
-          </div>
-
-          {/* Sync status and Action buttons */}
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleExportLogsCSV}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow transition-all cursor-pointer"
-            >
-              <Download className="h-4 w-4" />
-              Ekspor CSV
-            </button>
-            {spreadsheetId ? (
-              <button
-                type="button"
-                id="btn-export-log-sheets"
-                onClick={handleExportLogToSheets}
-                disabled={isExportingLogs}
-                className={`flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow transition-all cursor-pointer ${
-                  isExportingLogs ? 'opacity-70 cursor-wait' : ''
-                }`}
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                {isExportingLogs ? 'Mengekspor Log...' : 'Ekspor Log ke Sheets'}
-              </button>
-            ) : (
-              <div className="text-[11px] text-amber-600 bg-amber-50 border border-amber-100 px-3 py-1.5 rounded-xl font-medium">
-                Hubungkan Sheets di tab "Integrasi Saluran" untuk ekspor log mutasi otomatis.
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Feedback Alert */}
-        <AnimatePresence>
-          {logsExportFeedback && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              className={`p-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
-                logsExportFeedback.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-150'
-                  : 'bg-rose-50 text-rose-800 border-rose-150'
-              }`}
-            >
-              <Check className="h-4 w-4 shrink-0" />
-              <span>{logsExportFeedback.message}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Controls Panel (Filters) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-150">
-          
-          {/* Select Month / Year (Max 2 Years Back) */}
-          <div>
-            <label className="block text-[11px] text-slate-500 font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1">
-              <Calendar className="h-3 w-3" /> Periode Bulan
-            </label>
-            <select
-              id="report-month-select"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="w-full bg-white border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-lg px-3 py-2 text-xs text-slate-800 outline-none cursor-pointer transition-all font-medium"
-            >
-              {monthOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Grouping Model (Perhari, Perminggu, Perbulan) */}
-          <div>
-            <label className="block text-[11px] text-slate-500 font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1">
-              <Filter className="h-3 w-3" /> Model Penayangan
-            </label>
-            <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200">
-              {(['perhari', 'perminggu', 'perbulan'] as const).map((period) => (
-                <button
-                  key={period}
-                  type="button"
-                  id={`btn-period-${period}`}
-                  onClick={() => setSelectedPeriod(period)}
-                  className={`py-1 text-[11px] font-bold rounded-md capitalize transition-all cursor-pointer ${
-                    selectedPeriod === period
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {period === 'perhari' ? 'Harian' : period === 'perminggu' ? 'Mingguan' : 'Bulanan'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Product SKU Filter */}
-          <div>
-            <label className="block text-[11px] text-slate-500 font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1">
-              <Package className="h-3 w-3" /> Filter Produk SKU
-            </label>
-            <select
-              id="report-sku-select"
-              value={selectedSku}
-              onChange={(e) => setSelectedSku(e.target.value)}
-              className="w-full bg-white border border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded-lg px-3 py-2 text-xs text-slate-800 outline-none cursor-pointer transition-all font-medium"
-            >
-              <option value="all">Semua Produk</option>
-              {inventory.map((item) => (
-                <option key={item.id} value={item.sku}>
-                  {item.name} ({item.sku})
-                </option>
-              ))}
-            </select>
-          </div>
-
-        </div>
-
-        {/* Metric KPI Overview for filtered period */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {/* Card 1: Total Stock In */}
-          <div className="p-4 bg-gradient-to-br from-emerald-50/50 to-emerald-50 border border-emerald-100 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-widest block font-mono">Total Unit Masuk</span>
-              <p className="text-2xl font-bold text-emerald-700 font-mono mt-1">
-                +{totalStockInFiltered.toLocaleString('id-ID')} <span className="text-xs font-sans text-slate-500 font-normal">unit</span>
-              </p>
-              <p className="text-[11px] font-bold text-emerald-600/80 mt-0.5">
-                Rp {totalValueInFiltered.toLocaleString('id-ID')}
-              </p>
-            </div>
-            <div className="p-2.5 bg-emerald-100 text-emerald-600 rounded-lg shrink-0">
-              <ArrowUpRight className="h-5 w-5" />
-            </div>
-          </div>
-
-          {/* Card 2: Total Stock Out */}
-          <div className="p-4 bg-gradient-to-br from-rose-50/50 to-rose-50 border border-rose-100 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] font-bold text-rose-800 uppercase tracking-widest block font-mono">Total Unit Keluar</span>
-              <p className="text-2xl font-bold text-rose-600 font-mono mt-1">
-                -{totalStockOutFiltered.toLocaleString('id-ID')} <span className="text-xs font-sans text-slate-500 font-normal">unit</span>
-              </p>
-              <p className="text-[11px] font-bold text-rose-600/80 mt-0.5">
-                Rp {totalValueOutFiltered.toLocaleString('id-ID')}
-              </p>
-            </div>
-            <div className="p-2.5 bg-rose-100 text-rose-600 rounded-lg shrink-0">
-              <ArrowDownLeft className="h-5 w-5" />
-            </div>
-          </div>
-
-          {/* Card 3: Delta / Net change */}
-          <div className={`p-4 rounded-xl flex items-center justify-between border ${
-            totalStockInFiltered - totalStockOutFiltered >= 0
-              ? 'bg-blue-50/40 border-blue-100 text-blue-700'
-              : 'bg-amber-50/40 border-amber-100 text-amber-700'
-          }`}>
-            <div>
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block font-mono">Mutasi Bersih (Delta)</span>
-              <p className="text-2xl font-bold font-mono mt-1">
-                {totalStockInFiltered - totalStockOutFiltered >= 0 ? '+' : ''}
-                {(totalStockInFiltered - totalStockOutFiltered).toLocaleString('id-ID')}{' '}
-                <span className="text-xs font-sans text-slate-500 font-normal">unit</span>
-              </p>
-              <p className={`text-[11px] font-bold mt-0.5 ${totalStockInFiltered - totalStockOutFiltered >= 0 ? 'text-blue-600/80' : 'text-amber-600/80'}`}>
-                {totalValueInFiltered - totalValueOutFiltered >= 0 ? '+' : ''}
-                Rp {(totalValueInFiltered - totalValueOutFiltered).toLocaleString('id-ID')}
-              </p>
-            </div>
-            <div className={`p-2.5 rounded-lg shrink-0 ${
-              totalStockInFiltered - totalStockOutFiltered >= 0
-                ? 'bg-blue-100 text-blue-600'
-                : 'bg-amber-100 text-amber-600'
-            }`}>
-              <TrendingUp className="h-5 w-5" />
-            </div>
-          </div>
-        </div>
-
-        {/* Dynamic List / Breakdown View */}
-        <div className="border border-slate-200 rounded-xl overflow-hidden">
-          
-          {selectedPeriod === 'perhari' && (
-            <>
-              <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">Rincian Log Mutasi Harian ({filteredMovements.length} transaksi)</span>
-                <span className="text-[10px] text-slate-400 font-mono">Periode: {selectedMonth}</span>
-              </div>
-              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-                {filteredMovements.length === 0 ? (
-                  <div className="p-8 text-center text-slate-400 text-xs">
-                    Tidak ada aktivitas mutasi stok tercatat untuk filter periode ini.
-                  </div>
-                ) : (
-                  filteredMovements.slice(0, 150).map((m) => (
-                    <div key={m.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-slate-50/60 transition-colors">
-                      <div className="flex items-start gap-3">
-                        <span className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
-                          m.type === 'in' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-rose-50 text-rose-600 border border-rose-100'
-                        }`}>
-                          {m.type === 'in' ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownLeft className="h-4 w-4" />}
-                        </span>
-                        <div>
-                          <p className="font-semibold text-slate-800">{m.productName}</p>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-400 font-mono mt-0.5">
-                            <span>{m.sku}</span>
-                            <span>•</span>
-                            <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-sans">{m.reference}</span>
-                            <span>•</span>
-                            <span className="font-sans">Oleh: {m.operator}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <span className={`font-mono font-bold text-sm ${m.type === 'in' ? 'text-emerald-600' : 'text-slate-850'}`}>
-                          {m.type === 'in' ? '+' : '-'}{m.qty} pcs
-                        </span>
-                        <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                          {new Date(m.date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
-                        </p>
-                      </div>
-                    </div>
-                  ))
-                )}
-                {filteredMovements.length > 150 && (
-                  <div className="p-3 text-center text-[11px] text-slate-400 bg-slate-50 border-t border-slate-100">
-                    Menampilkan 150 mutasi pertama. Sisa data dapat dilihat lengkap pada Google Sheets Anda.
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
-          {selectedPeriod === 'perminggu' && (
-            <>
-              <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">Akumulasi Mutasi Mingguan</span>
-                <span className="text-[10px] text-slate-400 font-mono">Periode: {selectedMonth}</span>
-              </div>
-              <div className="p-4 border-b border-slate-150 h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={weeklySummary} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
-                    <RechartsTooltip cursor={{ fill: '#f1f5f9' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
-                    <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                    <Bar dataKey="stockIn" name="Stok Masuk" fill="#10b981" radius={[4, 4, 0, 0]} barSize={32} />
-                    <Bar dataKey="stockOut" name="Stok Keluar" fill="#f43f5e" radius={[4, 4, 0, 0]} barSize={32} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="divide-y divide-slate-150">
-                {weeklySummary.map((week, idx) => (
-                  <div key={idx} className="p-4 flex items-center justify-between hover:bg-slate-50/40 transition-all">
-                    <div>
-                      <p className="font-bold text-slate-850 text-xs">{week.name}</p>
-                      <p className="text-[11px] text-slate-400 mt-1">Estimasi log gabungan aktivitas operasional gudang.</p>
-                    </div>
-                    <div className="flex items-center gap-6 text-xs">
-                      <div className="text-center">
-                        <span className="text-[10px] text-slate-400 block uppercase font-mono">Total Masuk</span>
-                        <span className="font-mono font-bold text-emerald-600 text-sm">+{week.stockIn} unit</span>
-                      </div>
-                      <div className="text-center border-l border-slate-200 pl-6">
-                        <span className="text-[10px] text-slate-400 block uppercase font-mono">Total Keluar</span>
-                        <span className="font-mono font-bold text-rose-600 text-sm">-{week.stockOut} unit</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {selectedPeriod === 'perbulan' && (
-            <>
-              <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">Akumulasi Bulanan Total</span>
-                <span className="text-[10px] text-slate-400 font-mono">Periode: {selectedMonth}</span>
-              </div>
-              
-              <div className="p-4 border-b border-slate-150 h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={[{ name: 'Bulan Ini', stockIn: monthlySummary.stockIn, stockOut: monthlySummary.stockOut }]} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
-                    <RechartsTooltip cursor={{ fill: '#f1f5f9' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} />
-                    <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                    <Bar dataKey="stockIn" name="Stok Masuk" fill="#10b981" radius={[4, 4, 0, 0]} barSize={80} />
-                    <Bar dataKey="stockOut" name="Stok Keluar" fill="#f43f5e" radius={[4, 4, 0, 0]} barSize={80} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="p-6 flex flex-col md:flex-row items-center justify-around gap-6">
-                <div className="text-center p-4 bg-emerald-50/40 border border-emerald-100 rounded-2xl w-full max-w-xs">
-                  <div className="p-2.5 bg-emerald-500 text-white rounded-xl inline-block mb-3">
-                    <ArrowUpRight className="h-5 w-5" />
-                  </div>
-                  <p className="text-[11px] text-emerald-800 uppercase tracking-widest font-bold">Inflow Bulanan</p>
-                  <p className="text-3xl font-extrabold text-emerald-700 font-mono mt-1.5">+{monthlySummary.stockIn} pcs</p>
-                </div>
-
-                <div className="text-center p-4 bg-rose-50/40 border border-rose-100 rounded-2xl w-full max-w-xs">
-                  <div className="p-2.5 bg-rose-500 text-white rounded-xl inline-block mb-3">
-                    <ArrowDownLeft className="h-5 w-5" />
-                  </div>
-                  <p className="text-[11px] text-rose-800 uppercase tracking-widest font-bold">Outflow Bulanan</p>
-                  <p className="text-3xl font-extrabold text-rose-600 font-mono mt-1.5">-{monthlySummary.stockOut} pcs</p>
-                </div>
-              </div>
-            </>
-          )}
-
-        </div>
-
-
       {printBarcodeSku && (
         <div className="fixed inset-0 bg-white z-50 flex flex-col items-center justify-center">
           <style>{`
@@ -1901,8 +1327,6 @@ export default function InventoryManager({
           </div>
         </div>
       )}
-
-      </div>
     </div>
   );
 }
