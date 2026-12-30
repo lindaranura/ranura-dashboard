@@ -1,56 +1,113 @@
 import { google } from 'googleapis';
 import fs from 'fs';
 import path from 'path';
+import {
+  bangunBarisMutasi,
+  cariMaster,
+  gabungKeterisianFormula,
+  namaTab,
+  parseMasterStok,
+  parseTanggalMutasi,
+  penandaRef,
+  rencanaTulis,
+  sudahAdaRef,
+  tokenValid,
+} from './_master.js';
 
-const SWIMWEAR_ID = '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
-const HIJAB_ID = '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';
+// Barang masuk/keluar dari dashboard -> baris baru di tab
+// "Barang Masuk/Keluar [Hijab] <Bulan Tahun>" Sheet master produknya
+// (daftar master dari env STOCK_MASTER_SHEETS, lihat _master.ts), ditulis
+// via service account yang sama (GOOGLE_SERVICE_ACCOUNT_JSON).
+//
+// Kejujuran jalur tulis:
+// - Wajib token dashboard (gerbang yang ada; tidak ada peran owner/admin).
+// - Master hanya dari konfigurasi env; sheetId bebas dari klien ditolak.
+// - Tab bulan mutasi belum ada -> 409 menyebut nama tab, TIDAK jatuh ke
+//   tab bulan lain.
+// - Service account belum terpasang -> 503, bukan sukses lokal semu.
+// - idempotencyKey sama (klik ulang/retry) -> tidak menulis dua kali;
+//   penanda [ref:...] di kolom catatan/keterangan jadi buktinya di Sheet.
+// - Sesudah tulis, baris dibaca ulang; penanda tidak ditemukan -> 502.
+// - Batasan pemilik: isi/struktur/formula Sheet master yang sudah ada
+//   tidak diubah sedikit pun. Hanya menambah baris baru di bawah data
+//   terakhir tab masuk/keluar; sel formula dianggap terisi, baris tujuan
+//   diverifikasi kosong, kolom di luar A:F tidak disentuh.
+
+function kredensialServiceAccount(): any | null {
+  if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    try {
+      return JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    } catch {
+      return null;
+    }
+  }
+  if (process.env.GOOGLE_PRIVATE_KEY && (process.env.GOOGLE_CLIENT_EMAIL || process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL)) {
+    return {
+      client_email: process.env.GOOGLE_CLIENT_EMAIL || process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+      private_key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    };
+  }
+  const keyPath = path.resolve(process.cwd(), 'service-account.json');
+  if (fs.existsSync(keyPath)) {
+    try {
+      return JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 export default async function handler(req: any, res: any) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Dashboard-Token, Authorization');
+  // CORS hanya same-origin (pola api/orders.ts).
+  const origin = req.headers?.origin;
+  const host = req.headers?.host;
+  if (typeof origin === 'string' && typeof host === 'string') {
+    try {
+      if (new URL(origin).host === host) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+    } catch { /* origin tidak valid: tanpa CORS */ }
+  }
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
-
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
+  if (!tokenValid(req)) {
+    return res.status(401).json({ error: 'Token dashboard tidak valid. Mutasi stok hanya untuk pemegang token dashboard.' });
+  }
 
   try {
-    const { type, sheetId, sku, name, qty, keterangan, platform, catatan, date } = req.body || {};
-    const targetSheetId = sheetId || SWIMWEAR_ID;
-    if (!name || !qty || !type) {
-      return res.status(400).json({ error: 'Missing required fields (name, qty, type)' });
+    const { type, sourceKey, sheetId, name, qty, keterangan, platform, catatan, date, idempotencyKey } = req.body || {};
+    if (type !== 'in' && type !== 'out') {
+      return res.status(400).json({ error: 'type harus "in" (barang masuk) atau "out" (barang keluar)' });
+    }
+    const namaBarang = String(name || '').trim();
+    const jumlah = Number(qty);
+    if (!namaBarang || !Number.isInteger(jumlah) || jumlah <= 0) {
+      return res.status(400).json({ error: 'name wajib diisi dan qty harus bilangan bulat positif' });
     }
 
-    // Try service account from env var, or local file
-    let keyData: any = null;
-    if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-      try {
-        keyData = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
-      } catch (e) {
-        console.warn('Failed to parse GOOGLE_SERVICE_ACCOUNT_JSON env var');
-      }
-    } else if (process.env.GOOGLE_PRIVATE_KEY && process.env.GOOGLE_CLIENT_EMAIL) {
-      keyData = {
-        client_email: process.env.GOOGLE_CLIENT_EMAIL,
-        private_key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-      };
-    } else {
-      const keyPath = path.resolve(process.cwd(), 'service-account.json');
-      if (fs.existsSync(keyPath)) {
-        keyData = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-      }
+    const { masters } = parseMasterStok();
+    const master = cariMaster(masters, sourceKey, sheetId);
+    if (!master) {
+      return res.status(400).json({ error: 'Master stok produk ini tidak ada di konfigurasi env (STOCK_MASTER_SHEETS). Mutasi tidak ditulis.' });
     }
 
-    if (!keyData || !keyData.client_email || !keyData.private_key) {
-      // Return gracefully so the UI still succeeds and logs
-      return res.status(200).json({
-        success: true,
-        localOnly: true,
-        message: 'Mutasi stok tersimpan di dasbor. Pasang GOOGLE_SERVICE_ACCOUNT_JSON di Environment Variables Vercel untuk sinkronisasi cloud Google Sheets.'
+    const { formattedDate, periode } = parseTanggalMutasi(date);
+    const targetSheetName = namaTab(master, type === 'in' ? 'masuk' : 'keluar', periode);
+    const ref = penandaRef(idempotencyKey);
+
+    const keyData = kredensialServiceAccount();
+    if (!keyData?.client_email || !keyData?.private_key) {
+      return res.status(503).json({
+        error: 'GOOGLE_SERVICE_ACCOUNT_JSON belum terpasang/valid di env Vercel. Mutasi TIDAK tersimpan ke Google Sheet.',
       });
     }
 
@@ -59,112 +116,95 @@ export default async function handler(req: any, res: any) {
       key: keyData.private_key,
       scopes: ['https://www.googleapis.com/auth/spreadsheets'],
     });
-
     const sheets = google.sheets({ version: 'v4', auth });
 
-    // Parse date to find the month
-    const dateObj = date ? new Date(date) : new Date();
-    const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    const monthStr = monthNames[dateObj.getMonth()];
-    const yearStr = dateObj.getFullYear();
-    
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const formattedDate = `${day}/${month}/${yearStr}`;
-
-    // Get available tabs
-    const meta = await sheets.spreadsheets.get({ spreadsheetId: targetSheetId });
-    const availableTabs = meta.data.sheets?.map(s => s.properties?.title || '') || [];
-    
-    const searchKeyword = type === 'in' ? 'masuk' : 'keluar';
-
-    // Search target tab: e.g. "Barang Masuk Agustus 2026" or "Barang Masuk Hijab Agustus 2026"
-    const monthsDesc = ['desember', 'november', 'oktober', 'september', 'agustus', 'juli', 'juni', 'mei', 'april', 'maret', 'februari', 'januari'];
-    let targetSheetName: string | undefined;
-
-    // 1. Try exact month match
-    const currentMonthLower = monthStr.toLowerCase();
-    targetSheetName = availableTabs.find(t => {
-      const lower = t.toLowerCase();
-      return lower.includes(searchKeyword) && (lower.includes(currentMonthLower) || lower.includes(currentMonthLower.substring(0, 3)));
-    });
-
-    // 2. Fallback: find latest available month tab
-    if (!targetSheetName) {
-      for (const m of monthsDesc) {
-        targetSheetName = availableTabs.find(t => {
-          const lower = t.toLowerCase();
-          return lower.includes(searchKeyword) && lower.includes(m);
-        });
-        if (targetSheetName) break;
-      }
-    }
-
-    // 3. Fallback: any tab matching searchKeyword
-    if (!targetSheetName) {
-      targetSheetName = availableTabs.find(t => t.toLowerCase().includes(searchKeyword)) || availableTabs[0];
-    }
-
-    let rowValues: any[] = [];
-    let startCol = '';
-    let endCol = '';
-    const startRowNumber = 5;
-    
-    if (type === 'in') {
-      // Masuk: [Tanggal, Nama Barang, Qty, Keterangan, Platform, Catatan]
-      rowValues = [formattedDate, name, qty, keterangan || 'PRODUKSI', platform || '', catatan || ''];
-      startCol = 'A';
-      endCol = 'F';
-    } else {
-      // Keluar: [Tanggal, Nama Barang, Qty, Orderan/Platform, Keterangan/Catatan]
-      rowValues = [formattedDate, name, qty, platform || 'SHOPEE', catatan || keterangan || ''];
-      startCol = 'B';
-      endCol = 'F';
+    const meta = await sheets.spreadsheets.get({ spreadsheetId: master.spreadsheetId });
+    const availableTabs = meta.data.sheets?.map((s) => s.properties?.title || '') || [];
+    if (!availableTabs.includes(targetSheetName)) {
+      return res.status(409).json({
+        error: `Tab "${targetSheetName}" belum ada di Sheet master ${master.nama}. Buat tab bulan ${periode} dulu; mutasi tidak ditulis ke tab bulan lain.`,
+        targetSheetName,
+      });
     }
 
     const dataResp = await sheets.spreadsheets.values.get({
-      spreadsheetId: targetSheetId,
-      range: `'${targetSheetName}'!${startCol}${startRowNumber}:${endCol}`
+      spreadsheetId: master.spreadsheetId,
+      range: `'${targetSheetName}'!A4:F10000`,
     });
-    
-    const rows = dataResp.data.values || [];
-    let lastDate = '';
-    let maxPopulatedRow = startRowNumber - 1; 
-    
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      if (r && r.length > 0 && r.some(c => c && String(c).trim() !== '')) {
-        maxPopulatedRow = startRowNumber + i;
-        const d = r[0] ? String(r[0]).trim() : '';
-        if (d.match(/^\d{2}\/\d{2}\/\d{4}$/) || d.match(/^\d{5}$/)) {
-          lastDate = d;
-        }
+    const formulaResp = await sheets.spreadsheets.values.get({
+      spreadsheetId: master.spreadsheetId,
+      range: `'${targetSheetName}'!A4:F10000`,
+      valueRenderOption: 'FORMULA',
+    });
+    const rows = gabungKeterisianFormula(dataResp.data.values || [], formulaResp.data.values || []);
+
+    if (sudahAdaRef(rows, ref)) {
+      return res.status(200).json({
+        success: true,
+        duplicate: true,
+        message: 'Mutasi ini sudah tercatat sebelumnya (kunci idempoten sama); tidak ditulis ulang.',
+        master: master.nama,
+        targetSheetName,
+      });
+    }
+
+    const baris = bangunBarisMutasi({
+      type,
+      formattedDate,
+      name: namaBarang,
+      qty: jumlah,
+      keterangan: keterangan ? String(keterangan) : undefined,
+      platform: platform ? String(platform) : undefined,
+      catatan: catatan ? String(catatan) : undefined,
+      ref,
+    });
+    const { targetRow, valuesToUpdate } = rencanaTulis(rows, 4, baris, formattedDate);
+    const endRow = targetRow + valuesToUpdate.length - 1;
+    // Baris tujuan harus benar-benar kosong di A:F (termasuk formula);
+    // bila tidak, berhenti daripada menimpa isi yang sudah ada.
+    for (let r = targetRow; r <= endRow; r++) {
+      const existing = rows[r - 4] || [];
+      if (existing.some((c: any) => c !== undefined && c !== null && String(c).trim() !== '')) {
+        return res.status(409).json({
+          error: `Baris ${r} tab "${targetSheetName}" ternyata sudah berisi; mutasi tidak ditulis agar tidak menimpa data Sheet master.`,
+          targetSheetName,
+        });
       }
     }
-
-    const targetRow = maxPopulatedRow + 1;
-    const valuesToUpdate: any[][] = [];
-    if (maxPopulatedRow >= startRowNumber && lastDate && lastDate !== formattedDate) {
-      // Insert spacer row between different days if needed
-      valuesToUpdate.push(Array(rowValues.length).fill('')); 
-    }
-    valuesToUpdate.push(rowValues);
-
-    const endRow = targetRow + valuesToUpdate.length - 1;
-    const updateRange = `'${targetSheetName}'!${startCol}${targetRow}:${endCol}${endRow}`;
+    const updateRange = `'${targetSheetName}'!${baris.startCol}${targetRow}:${baris.endCol}${endRow}`;
 
     await sheets.spreadsheets.values.update({
-      spreadsheetId: targetSheetId,
+      spreadsheetId: master.spreadsheetId,
       range: updateRange,
       valueInputOption: 'USER_ENTERED',
-      requestBody: {
-        values: valuesToUpdate
-      }
+      requestBody: { values: valuesToUpdate },
     });
 
-    return res.status(200).json({ success: true, targetSheetName, rowValues, updateRange });
+    // Baca ulang baris mutasi: sukses hanya bila barisnya benar-benar ada.
+    const verify = await sheets.spreadsheets.values.get({
+      spreadsheetId: master.spreadsheetId,
+      range: `'${targetSheetName}'!A${endRow}:F${endRow}`,
+    });
+    const tertulis = (verify.data.values?.[0] || []).map((c: any) => String(c));
+    const namaTertulis = type === 'in' ? tertulis[1] : tertulis[2];
+    if (namaTertulis !== namaBarang || (ref && !tertulis.some((c) => c.includes(ref)))) {
+      return res.status(502).json({
+        error: `Tulis ke tab "${targetSheetName}" tidak terverifikasi di baris ${endRow}. Periksa Sheet sebelum mencoba lagi agar tidak dobel.`,
+        targetSheetName,
+        updateRange,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      duplicate: false,
+      master: master.nama,
+      targetSheetName,
+      updateRange,
+      rowValues: baris.values,
+    });
   } catch (err: any) {
-    console.error("Failed to append stock:", err);
-    return res.status(500).json({ error: err.message });
+    console.error('Gagal menulis mutasi stok ke Sheet:', err?.message || err);
+    return res.status(500).json({ error: `Gagal menulis ke Google Sheet: ${err?.message || String(err)}` });
   }
 }

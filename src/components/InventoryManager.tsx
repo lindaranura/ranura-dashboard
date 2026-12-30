@@ -16,7 +16,6 @@ import {
   Gauge,
   Info,
   FileSpreadsheet,
-  ExternalLink,
   Calendar,
   Filter,
   ArrowUpRight,
@@ -30,7 +29,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
 import { ProductionItem, WarehouseZone } from '../types';
 import { INITIAL_WAREHOUSE_ZONES } from '../data/mockData';
-import REAL_PRODUCTION_DATA from '../data/realProductionItems.json';
 import { generateHistoricalMovements, StockMovement } from '../data/stockMovementGenerator';
 import { exportMovementsToSheets, getCachedToken } from '../lib/sheetsService';
 
@@ -53,6 +51,13 @@ function periodeJakarta(geser = 0): string {
   const bulan = Number(bagian.find((p) => p.type === 'month')?.value);
   const idx = bulan - 1 + geser;
   return `${BULAN_ID[((idx % 12) + 12) % 12]} ${tahun + Math.floor(idx / 12)}`;
+}
+
+// Tanggal hari ini Asia/Jakarta "yyyy-mm-dd" untuk mutasi (bukan UTC browser).
+function tanggalJakartaInput(): string {
+  const bagian = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const ambil = (t: string) => bagian.find((x) => x.type === t)?.value || '';
+  return `${ambil('year')}-${ambil('month')}-${ambil('day')}`;
 }
 
 // 'default'/'all'/kosong -> bulan berjalan Jakarta (bukan bulan tetap).
@@ -98,123 +103,15 @@ export default function InventoryManager({
   const [lastStockSyncAt, setLastStockSyncAt] = useState<string | null>(null);
   const [stockSyncWarnings, setStockSyncWarnings] = useState<string[]>([]);
   const [activeCatalogMonth, setActiveCatalogMonth] = useState<string>('default');
+  const [periodeServer, setPeriodeServer] = useState<string>('');
+  const [isSavingTransaction, setIsSavingTransaction] = useState(false);
+  const inventoryRef = React.useRef(inventory);
+  inventoryRef.current = inventory;
+  // Satu kunci idempoten per niat simpan: retry sesudah gagal memakai kunci
+  // sama sehingga server tidak menulis baris dobel.
+  const pendingMutasiRef = React.useRef<{ signature: string; key: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'swimwear' | 'hijab'>('all');
-
-  const fetchPublicSheets = async (month: string = 'default') => {
-    const periode = resolvePeriode(month);
-
-    const sheetConfigs = [
-      { 
-        id: '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA', 
-        name: 'Ranura Swimwear',
-        tabName: `Katalog Barang ${periode}`,
-        isHijab: false
-      },
-      { 
-        id: '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM', 
-        name: 'Ranura Hijab & Rosal',
-        tabName: `Katalog Barang Hijab ${periode}`,
-        isHijab: true
-      }
-    ];
-
-    // Start with all 313 base items so no products are lost when switching or syncing months
-    const baseItems: any[] = JSON.parse(JSON.stringify(REAL_PRODUCTION_DATA));
-    const itemsMap = new Map<string, any>();
-    baseItems.forEach(it => {
-      itemsMap.set(it.name.trim().toUpperCase(), it);
-    });
-
-    const gagalSumber: string[] = [];
-    for (const s of sheetConfigs) {
-      try {
-        const url = `https://docs.google.com/spreadsheets/d/${s.id}/gviz/tq?sheet=${encodeURIComponent(s.tabName)}&tqx=out:json`;
-        const res = await fetch(url);
-        if (!res.ok) { gagalSumber.push(`${s.name}: tab "${s.tabName}" HTTP ${res.status}`); continue; }
-        const text = await res.text();
-        const jsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
-        const data = JSON.parse(jsonStr);
-        if (data.status === 'error' || !data.table) {
-          gagalSumber.push(`${s.name}: tab "${s.tabName}" gagal dibaca`);
-          continue;
-        }
-        const rows = data.table?.rows || [];
-
-        // Read all rows starting from 0 to capture every product
-        for (let i = 0; i < rows.length; i++) {
-          const cells = rows[i]?.c || [];
-          const name = cells[1]?.v ? String(cells[1].v).trim() : '';
-          if (!name || name.toLowerCase().includes('kosongkan') || name.toLowerCase().includes('nama barang')) continue;
-
-          const key = name.toUpperCase();
-          const initialStock = Number(cells[2]?.v) || 0;
-          const stockIn = Number(cells[3]?.v) || 0;
-          const stockOut = Number(cells[4]?.v) || 0;
-          const stock = Number(cells[5]?.v) || 0;
-          const buyPrice = Math.round(Number(cells[6]?.v) || 0);
-          const sellPrice = Math.round(Number(cells[8]?.v) || 0);
-
-          if (itemsMap.has(key)) {
-            const existing = itemsMap.get(key);
-            existing.stock = stock;
-            existing.initialStock = initialStock;
-            existing.stockIn = stockIn;
-            existing.stockOut = stockOut;
-            if (buyPrice > 0) existing.buyPrice = buyPrice;
-            if (sellPrice > 0) existing.sellPrice = sellPrice;
-            existing.status = stock > 15 ? 'optimal' : stock > 5 ? 'warning' : 'critical';
-            existing.activeMonth = s.tabName;
-          } else {
-            let sku = cells[0]?.v ? String(cells[0].v).trim() : name;
-            if (!sku || ['januari','februari','maret','april','mei','juni','juli','agustus','september','oktober','november','desember','bulan'].includes(sku.toLowerCase())) {
-              sku = name;
-            }
-
-            let category = "Pakaian Apung";
-            if (s.isHijab) {
-              if (name.toLowerCase().includes('rosal')) category = "Rompi Sholat Rosal";
-              else if (name.toLowerCase().includes('outer') || name.toLowerCase().includes('murih')) category = "Ranura Outer & Hijab";
-              else category = "Ranura Hijab";
-            } else {
-              if (name.toLowerCase().includes('kids')) category = "Baju Renang Anak";
-              else if (name.toLowerCase().includes('female')) category = "Baju Renang Muslimah";
-              else if (name.toLowerCase().includes('male')) category = "Baju Renang Pria";
-              else if (name.toLowerCase().includes('proswim')) category = "Ranura Proswim";
-              else category = "Baju Renang Ranura";
-            }
-
-            const newItem = {
-              id: `item-${s.id.substring(0, 6)}-${itemsMap.size + 1}`,
-              name,
-              sku,
-              category,
-              stock,
-              reserved: 0,
-              initialStock,
-              stockIn,
-              stockOut,
-              buyPrice,
-              sellPrice,
-              status: stock > 15 ? 'optimal' : stock > 5 ? 'warning' : 'critical',
-              unit: 'pcs',
-              sourceSheetId: s.id,
-              sourceSheetName: s.name,
-              activeMonth: s.tabName
-            };
-            itemsMap.set(key, newItem);
-          }
-        }
-      } catch (err: any) {
-        gagalSumber.push(`${s.name}: ${err?.message || 'gagal dibaca'}`);
-      }
-    }
-    if (gagalSumber.length === sheetConfigs.length) {
-      throw new Error(gagalSumber.join('; '));
-    }
-    if (gagalSumber.length > 0) setStockSyncWarnings(gagalSumber);
-    return Array.from(itemsMap.values());
-  };
 
   const handleSyncFromGoogleSheet = async (monthToSync: string = activeCatalogMonth, senyap = false) => {
     setIsSyncingFromSheet(true);
@@ -222,43 +119,40 @@ export default function InventoryManager({
     if (!senyap) setToastMessage({
       type: 'info',
       title: 'Menarik Data...',
-      message: `Sedang mensinkronkan data inventaris ${monthLabel} dari Ranura Swimwear & Ranura Hijab...`
+      message: `Sedang mensinkronkan data inventaris ${monthLabel} dari Sheet master stok...`
     });
     try {
-      let allData: any[] = [];
-      let warnings: string[] = [];
-      let backendGagal = '';
-      try {
-        const res = await fetch(`/api/inventory/sheet?id=all&month=${encodeURIComponent(monthToSync)}&t=${Date.now()}`);
-        const contentType = res.headers.get('content-type') || '';
-        const body = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
-        if (res.ok && body) {
-          allData = Array.isArray(body) ? body : (body.items || []);
-          warnings = Array.isArray(body?.warnings) ? body.warnings : [];
-        } else if (body?.warnings?.length) {
-          backendGagal = body.warnings.join('; ');
-        } else {
-          backendGagal = `endpoint stok HTTP ${res.status}`;
-        }
-      } catch (e: any) {
-        backendGagal = e?.message || 'endpoint stok tidak terjangkau';
+      // Satu jalur: endpoint server membaca semua master dari env
+      // STOCK_MASTER_SHEETS dan menghitung periode Jakarta tiap request,
+      // jadi polling melewati pergantian bulan mengikuti bulan baru.
+      const res = await fetch(`/api/inventory/sheet?id=all&month=${encodeURIComponent(monthToSync)}&t=${Date.now()}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || !Array.isArray(body.items)) {
+        const pesan = body?.warnings?.join('; ') || body?.error || `endpoint stok HTTP ${res.status}`;
+        throw new Error(pesan);
       }
+      const warnings: string[] = Array.isArray(body.warnings) ? body.warnings : [];
+      const sumber: any[] = Array.isArray(body.sumber) ? body.sumber : [];
+      if (body.periode) setPeriodeServer(body.periode);
 
-      // Jalur langsung GViz hanya bila endpoint gagal total; kegagalannya tetap dilaporkan.
-      if (!allData || allData.length === 0) {
-        allData = await fetchPublicSheets(monthToSync);
-        if (backendGagal) warnings = [`Jalur server gagal (${backendGagal}); memakai jalur langsung Google Sheet.`];
-      }
+      // Sumber yang gagal (mis. tab katalog bulan baru belum ada): produk
+      // lamanya tetap tampil tetapi banner menyebutnya belum terkini;
+      // sumber yang berhasil selalu diganti data Sheet terbaru.
+      const keyGagal = new Set(sumber.filter((x) => !x.ok).map((x) => x.key));
+      const sisaLama = keyGagal.size > 0
+        ? inventoryRef.current.filter((i: any) => i.sourceKey && keyGagal.has(i.sourceKey))
+        : [];
+      const allData = [...body.items, ...sisaLama];
 
-      if (allData && allData.length > 0 && onReplaceInventory) {
+      if (allData.length > 0 && onReplaceInventory) {
         onReplaceInventory(allData);
         localStorage.setItem('apex_inventory', JSON.stringify(allData));
         setStockSyncWarnings(warnings);
         if (warnings.length === 0) {
           setLastStockSyncAt(new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false }));
         }
-        const totalIn = allData.reduce((s, i) => s + (i.stockIn || 0), 0);
-        const totalOut = allData.reduce((s, i) => s + (i.stockOut || 0), 0);
+        const totalIn = body.items.reduce((sum: number, i: any) => sum + (i.stockIn || 0), 0);
+        const totalOut = body.items.reduce((sum: number, i: any) => sum + (i.stockOut || 0), 0);
         if (!senyap) setToastMessage(warnings.length > 0 ? {
           type: 'warning',
           title: 'Sinkronisasi Sebagian',
@@ -266,20 +160,50 @@ export default function InventoryManager({
         } : {
           type: 'success',
           title: 'Sinkronisasi Sukses',
-          message: `Berhasil menarik ${allData.length} produk (${totalIn} masuk, ${totalOut} keluar) dari 2 Google Sheets.`
+          message: `Berhasil menarik ${body.items.length} produk (${totalIn} masuk, ${totalOut} keluar) dari ${sumber.length || ''} Sheet master katalog ${body.periode || monthLabel}.`
         });
-        onAddLog('system', warnings.length > 0 ? 'warning' : 'success', `Inventaris diperbarui dari Google Sheets: ${allData.length} barang.${warnings.length ? ' Peringatan: ' + warnings.join(' ') : ''}`);
+        onAddLog('system', warnings.length > 0 ? 'warning' : 'success', `Inventaris diperbarui dari Google Sheets: ${body.items.length} barang katalog ${body.periode || monthLabel}.${warnings.length ? ' Peringatan: ' + warnings.join(' ') : ''}`);
       } else {
-        throw new Error(backendGagal || 'Data inventaris sheet kosong.');
+        throw new Error('Data inventaris sheet kosong.');
       }
     } catch (err: any) {
-      // Data tampil tidak dikosongkan; kegagalan menetap di banner.
+      // Data tampil tidak dikosongkan dan tidak diklaim terkini;
+      // kegagalan menetap di banner sampai sinkron berikutnya berhasil.
       setStockSyncWarnings([err.message]);
       if (!senyap) setToastMessage({ type: 'error', title: 'Gagal Sinkronisasi', message: err.message });
       onAddLog('system', 'error', `Gagal menarik data dari Sheet: ${err.message}`);
     } finally {
       setIsSyncingFromSheet(false);
     }
+  };
+
+  // Tulis barang masuk/keluar ke Sheet master lewat server. Sukses hanya
+  // bila server mengonfirmasi baris tertulis; gagal melempar error berisi
+  // pesan server supaya form tidak mengklaim berhasil.
+  const kirimMutasiKeSheet = async (payload: Record<string, any>): Promise<any> => {
+    const signature = JSON.stringify(payload);
+    if (!pendingMutasiRef.current || pendingMutasiRef.current.signature !== signature) {
+      const key = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `mutasi-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      pendingMutasiRef.current = { signature, key };
+    }
+    let token = localStorage.getItem('dashboard_token') || '';
+    if (!token) {
+      token = (window.prompt('Masukkan token dashboard untuk mencatat barang masuk/keluar ke Google Sheet:') || '').trim();
+      if (!token) throw new Error('Token dashboard belum dimasukkan; mutasi tidak ditulis ke Sheet.');
+      localStorage.setItem('dashboard_token', token);
+    }
+    const res = await fetch('/api/inventory/update-stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Dashboard-Token': token },
+      body: JSON.stringify({ ...payload, idempotencyKey: pendingMutasiRef.current.key }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 401) localStorage.removeItem('dashboard_token');
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || `Server menolak mutasi (HTTP ${res.status}); tidak tertulis ke Sheet.`);
+    }
+    pendingMutasiRef.current = null;
+    return data;
   };
 
   // Auto-sync from Google Sheets on initial load if inventory has mock items or is empty or has zero movements
@@ -290,7 +214,11 @@ export default function InventoryManager({
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') handleSyncFromGoogleSheet(activeCatalogMonth, true);
     }, 45000);
-    return () => clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') handleSyncFromGoogleSheet(activeCatalogMonth, true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCatalogMonth]);
 
@@ -308,8 +236,8 @@ export default function InventoryManager({
   const [printBarcodeSku, setPrintBarcodeSku] = useState<string | null>(null);
   const [transactionType, setTransactionType] = useState<'in' | 'out' | 'initial'>('in');
   const [transactionQty, setTransactionQty] = useState<number>(0);
-  const [keterangan, setKeterangan] = useState<string>('Produksi');
-  const [platform, setPlatform] = useState<string>('BERIRRA');
+  const [keterangan, setKeterangan] = useState<string>('PRODUKSI');
+  const [platform, setPlatform] = useState<string>('BERDU');
   const [catatan, setCatatan] = useState<string>('');
   const [reference, setReference] = useState<string>(''); // Kept for historical type
   const [operator, setOperator] = useState<string>('Fachrie (Gudang)');
@@ -485,7 +413,7 @@ export default function InventoryManager({
 
   const swimwearCount = useMemo(() => {
     return inventory.filter(i => 
-      i.sourceSheetId === '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA' ||
+      (i as any).sourceKey === 'swimwear' ||
       i.category?.toLowerCase().includes('renang') ||
       i.category?.toLowerCase().includes('apung') ||
       i.category?.toLowerCase().includes('proswim')
@@ -494,7 +422,7 @@ export default function InventoryManager({
 
   const hijabCount = useMemo(() => {
     return inventory.filter(i => 
-      i.sourceSheetId === '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' ||
+      (i as any).sourceKey === 'hijab' ||
       i.category?.toLowerCase().includes('rosal') ||
       i.category?.toLowerCase().includes('hijab') ||
       i.category?.toLowerCase().includes('outer')
@@ -512,13 +440,13 @@ export default function InventoryManager({
       if (!matchesSearch) return false;
 
       if (categoryFilter === 'swimwear') {
-        return item.sourceSheetId === '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA' ||
+        return (item as any).sourceKey === 'swimwear' ||
                item.category?.toLowerCase().includes('renang') ||
                item.category?.toLowerCase().includes('apung') ||
                item.category?.toLowerCase().includes('proswim');
       }
       if (categoryFilter === 'hijab') {
-        return item.sourceSheetId === '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' ||
+        return (item as any).sourceKey === 'hijab' ||
                item.category?.toLowerCase().includes('rosal') ||
                item.category?.toLowerCase().includes('hijab') ||
                item.category?.toLowerCase().includes('outer');
@@ -554,67 +482,56 @@ export default function InventoryManager({
     }
   };
 
-  // Simulate production assembly line run
-  const handleRunProduction = (e: React.FormEvent) => {
+  // Produksi batch = barang masuk PRODUKSI ke Sheet master produknya.
+  const handleRunProduction = async (e: React.FormEvent) => {
     e.preventDefault();
     const item = inventory.find(i => i.id === selectedItemForProd);
-    if (!item) return;
+    if (!item || productionQty <= 0 || isAssembling) return;
 
     setIsAssembling(true);
-    onAddLog('system', 'info', `Memulai Jalur Produksi Utama untuk ${item.name} (+${productionQty} ${item.unit}). Mempersiapkan bahan baku...`);
-
-      setTimeout(() => {
-        const nextStock = item.stock + productionQty;
-        const nextStockIn = (item.stockIn || 0) + productionQty;
-        onUpdateStock(selectedItemForProd, nextStock, nextStockIn, item.stockOut, item.initialStock);
-
-        const isRosalOrHijab = item.category?.toLowerCase().includes('rosal') || 
-                               item.category?.toLowerCase().includes('hijab') || 
-                               item.category?.toLowerCase().includes('outer');
-        const finalSheetId = item.sourceSheetId || (isRosalOrHijab ? '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' : '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA');
-        if (finalSheetId) {
-          fetch('/api/inventory/update-stock', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              type: 'in',
-              sheetId: finalSheetId,
-              sku: item.sku,
-              name: item.name,
-              qty: productionQty,
-              keterangan: 'PRODUKSI',
-              platform: '',
-              catatan: 'Produksi Batch Jalur Utama',
-              date: new Date().toISOString().split('T')[0]
-            })
-          }).catch(err => console.error('Gagal sync mutasi ke Google Sheets:', err));
-        }
-
-        const newMovement: StockMovement = {
+    try {
+      const hasil = await kirimMutasiKeSheet({
+        type: 'in',
+        sourceKey: (item as any).sourceKey,
+        sheetId: item.sourceSheetId,
+        sku: item.sku,
+        name: item.name,
+        qty: productionQty,
+        keterangan: 'PRODUKSI',
+        platform: '',
+        catatan: 'Produksi Batch Jalur Utama',
+        date: tanggalJakartaInput(),
+      });
+      const nextStock = item.stock + productionQty;
+      const nextStockIn = (item.stockIn || 0) + productionQty;
+      onUpdateStock(selectedItemForProd, nextStock, nextStockIn, item.stockOut, item.initialStock);
+      const newMovement: StockMovement = {
         id: `mvt-prod-${Date.now()}`,
         itemId: selectedItemForProd,
         productName: item.name,
         sku: item.sku,
-        date: new Date().toISOString().split('T')[0],
+        date: tanggalJakartaInput(),
         type: 'in',
         qty: productionQty,
         reference: `Produksi Batch Jalur Utama`,
         operator: 'Hendra (QC & Finishing)',
         balanceAfter: nextStock
       };
-      
       setCustomMovements(prev => {
         const nextCustom = [newMovement, ...prev];
         localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
         return nextCustom;
       });
-
-      onAddLog('system', 'success', `Produksi Batch selesai! ${productionQty} ${item.unit} ${item.name} telah diuji QC dan masuk ke Gudang Utama.`);
+      onAddLog('system', 'success', `Produksi Batch tercatat di Sheet master ${hasil.master} tab "${hasil.targetSheetName}"${hasil.duplicate ? ' (sudah tercatat sebelumnya, tidak dobel)' : ''}: ${productionQty} ${item.unit} ${item.name}.`);
+      setToastMessage({ type: 'success', title: 'Barang Masuk Tercatat di Sheet', message: `${productionQty} ${item.unit} ${item.name} masuk tab "${hasil.targetSheetName}". Stok akhir mengikuti Sheet pada sinkron berikutnya (maks 45 detik).` });
+      handleSyncFromGoogleSheet(activeCatalogMonth, true);
+    } catch (err: any) {
+      onAddLog('system', 'error', `Produksi Batch GAGAL dicatat ke Sheet: ${err.message}`);
+      setToastMessage({ type: 'error', title: 'Gagal Mencatat ke Sheet', message: err.message });
+    } finally {
       setIsAssembling(false);
-      setToastMessage({ type: 'success', title: 'Jalur Produksi Sukses', message: `Telah diproduksi: ${productionQty} ${item.unit} dari ${item.name}. Stok diperbarui.` });
-    }, 2500);
+    }
   };
-
 
   const handleScanBarcode = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -640,21 +557,23 @@ export default function InventoryManager({
 
 
   // Handle Stock Transaction (Barang Masuk / Barang Keluar / Atur Stok Awal)
-  const handleSaveTransaction = (e: React.FormEvent) => {
+  // Masuk/keluar ditulis ke Sheet master dulu; stok lokal + toast sukses
+  // hanya sesudah server mengonfirmasi. Gagal = stok tidak berubah dan
+  // form tetap terisi untuk dicoba lagi (kunci idempoten sama).
+  const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     const item = inventory.find(i => i.id === selectedItem);
-    if (!item) return;
+    if (!item || isSavingTransaction) return;
 
     if (transactionType === 'initial') {
       const nextStock = transactionQty + (item.stockIn ?? 0) - (item.stockOut ?? 0);
       onUpdateStock(selectedItem, nextStock, item.stockIn, item.stockOut, transactionQty);
-      
       const newMovement: StockMovement = {
         id: `mvt-custom-${Date.now()}`,
         itemId: selectedItem,
         productName: item.name,
         sku: item.sku,
-        date: new Date().toISOString().split('T')[0],
+        date: tanggalJakartaInput(),
         type: 'initial',
         qty: transactionQty,
         reference: reference || 'Penyesuaian Stok Awal',
@@ -664,63 +583,55 @@ export default function InventoryManager({
       const nextCustom = [newMovement, ...customMovements];
       setCustomMovements(nextCustom);
       localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
+      onAddLog('system', 'warning', `Update Stok Awal LOKAL saja (tidak ditulis ke Google Sheet): ${item.name} (${item.sku}) diset ke ${transactionQty}.`);
+      setToastMessage({ type: 'warning', title: 'Stok Awal Diperbarui (Lokal Saja)', message: `${item.name} stok awal ${transactionQty} hanya di dashboard; Google Sheet tidak berubah dan sinkron berikutnya mengikuti Sheet.` });
+      setTransactionQty(0);
+      setCatatan('');
+      return;
+    }
 
-      onAddLog('system', 'success', `Update Stok Awal: ${item.name} (${item.sku}) diset ke ${transactionQty}. Stok Fisik disesuaikan ke ${nextStock}`);
-      setToastMessage({ type: 'success', title: 'Stok Awal Diperbarui', message: `${item.name} memiliki Stok Awal: ${transactionQty}. Stok Fisik: ${nextStock}` });
-    } else {
+    if (transactionQty <= 0) {
+      setToastMessage({ type: 'error', title: 'Qty Kosong', message: 'Isi jumlah mutasi lebih dari 0.' });
+      return;
+    }
+    if (transactionType === 'out' && item.stock < transactionQty) {
+      setToastMessage({ type: 'error', title: 'Stok Kurang', message: `Tidak dapat mengeluarkan ${transactionQty} pcs. Sisa stok hanya ${item.stock} pcs.` });
+      return;
+    }
+
+    setIsSavingTransaction(true);
+    try {
+      const hasil = await kirimMutasiKeSheet({
+        type: transactionType,
+        sourceKey: (item as any).sourceKey,
+        sheetId: item.sourceSheetId,
+        sku: item.sku,
+        name: item.name,
+        qty: transactionQty,
+        keterangan: transactionType === 'in' ? keterangan : '',
+        platform: (transactionType === 'out' || keterangan === 'RETUR') ? platform : '',
+        catatan: catatan,
+        date: tanggalJakartaInput(),
+      });
+
       let nextStock = item.stock;
       let nextStockIn = item.stockIn ?? 0;
       let nextStockOut = item.stockOut ?? 0;
-
       if (transactionType === 'in') {
         nextStock = item.stock + transactionQty;
         nextStockIn += transactionQty;
       } else {
-        if (item.stock < transactionQty) {
-          setToastMessage({ type: 'error', title: 'Stok Kurang', message: `Tidak dapat mengeluarkan ${transactionQty} pcs. Sisa stok hanya ${item.stock} pcs.` });
-          return;
-        }
         nextStock = item.stock - transactionQty;
         nextStockOut += transactionQty;
       }
-
       onUpdateStock(selectedItem, nextStock, nextStockIn, nextStockOut, item.initialStock);
-
-      const isRosalOrHijab = item.category?.toLowerCase().includes('rosal') || 
-                             item.category?.toLowerCase().includes('hijab') || 
-                             item.category?.toLowerCase().includes('outer');
-      const finalSheetId = item.sourceSheetId || (isRosalOrHijab ? '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' : '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA');
-      
-      if (finalSheetId) {
-        fetch('/api/inventory/update-stock', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: transactionType,
-            sheetId: finalSheetId,
-            sku: item.sku,
-            name: item.name,
-            qty: transactionQty,
-            keterangan: transactionType === 'in' ? keterangan : (catatan || 'MUTASI KELUAR'),
-            platform: (transactionType === 'out' || keterangan === 'RETUR') ? platform : '',
-            catatan: transactionType === 'in' ? catatan : '',
-            date: new Date().toISOString().split('T')[0]
-          })
-        }).then(res => res.json())
-          .then(data => {
-            if (data?.success) {
-              onAddLog('system', 'success', `Tersinkron otomatis ke Google Sheet tab "${data.targetSheetName}" (${data.updateRange})`);
-            }
-          })
-          .catch(err => console.error('Gagal sync mutasi ke Google Sheets:', err));
-      }
 
       const newMovement: StockMovement = {
         id: `mvt-custom-${Date.now()}`,
         itemId: selectedItem,
         productName: item.name,
         sku: item.sku,
-        date: new Date().toISOString().split('T')[0],
+        date: tanggalJakartaInput(),
         type: transactionType === 'in' ? 'in' : 'out',
         qty: transactionQty,
         reference: reference || (transactionType === 'in' ? 'Barang Masuk Manual' : 'Barang Keluar Manual'),
@@ -731,14 +642,18 @@ export default function InventoryManager({
       setCustomMovements(nextCustom);
       localStorage.setItem('apex_custom_movements', JSON.stringify(nextCustom));
 
-      onAddLog('system', transactionType === 'in' ? 'success' : 'warning', `Transaksi Stok Manual (${transactionType === 'in' ? 'Masuk' : 'Keluar'}): ${item.name} ${transactionType === 'in' ? '+' : '-'}${transactionQty} ${item.unit}. Stok Baru: ${nextStock}`);
-      setToastMessage({ type: 'success', title: 'Transaksi Berhasil', message: `${item.name} mutasi ${transactionType === 'in' ? 'Masuk (+)' : 'Keluar (-)'} ${transactionQty}. Stok baru: ${nextStock}` });
+      onAddLog('system', transactionType === 'in' ? 'success' : 'warning', `Transaksi Stok (${transactionType === 'in' ? 'Masuk' : 'Keluar'}) tercatat di Sheet master ${hasil.master} tab "${hasil.targetSheetName}"${hasil.duplicate ? ' (sudah tercatat sebelumnya, tidak dobel)' : ''}: ${item.name} ${transactionType === 'in' ? '+' : '-'}${transactionQty} ${item.unit}.`);
+      setToastMessage({ type: 'success', title: 'Tercatat di Google Sheet', message: `${item.name} ${transactionType === 'in' ? 'masuk (+)' : 'keluar (-)'} ${transactionQty} di tab "${hasil.targetSheetName}". Stok akhir mengikuti Sheet pada sinkron berikutnya (maks 45 detik).` });
+      setTransactionQty(0);
+      setPlatform('BERDU');
+      setCatatan('');
+      handleSyncFromGoogleSheet(activeCatalogMonth, true);
+    } catch (err: any) {
+      onAddLog('system', 'error', `Transaksi Stok GAGAL dicatat ke Sheet: ${err.message}`);
+      setToastMessage({ type: 'error', title: 'Gagal Mencatat ke Sheet', message: `${err.message} Stok dashboard tidak diubah; periksa lalu simpan lagi.` });
+    } finally {
+      setIsSavingTransaction(false);
     }
-
-    // Reset qty and reference
-    setTransactionQty(0);
-    setPlatform('BERIRRA');
-    setCatatan('');
   };
 
   const handleExportInventoryCSV = () => {
@@ -799,7 +714,7 @@ export default function InventoryManager({
         <div className={`rounded-xl border px-4 py-3 text-xs ${stockSyncWarnings.length > 0 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
           {stockSyncWarnings.length > 0
             ? <>Stok mungkin belum terkini: {stockSyncWarnings.join(' ')}{lastStockSyncAt ? ` Terakhir sinkron penuh pukul ${lastStockSyncAt} WIB.` : ''}</>
-            : <>Stok mengikuti stok akhir Google Sheet katalog {resolvePeriode(activeCatalogMonth)}; terakhir sinkron pukul {lastStockSyncAt} WIB, update otomatis tiap 45 detik.</>}
+            : <>Stok mengikuti stok akhir Google Sheet katalog {periodeServer || resolvePeriode(activeCatalogMonth)}; terakhir sinkron pukul {lastStockSyncAt} WIB, update otomatis tiap 45 detik.</>}
         </div>
       )}
 
@@ -823,31 +738,6 @@ export default function InventoryManager({
             Tarik Data (Google Sheet)
           </button>
 
-          <div className="flex items-center gap-2">
-            <a 
-              href="https://docs.google.com/spreadsheets/d/19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA/edit?usp=sharing"
-              target="_blank" 
-              rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-2 bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-semibold shadow-xs transition-all"
-              title="Buka Google Sheet Stok Ranura Swimwear"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-blue-600" />
-              <span>Sheet Swimwear</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
-
-            <a 
-              href="https://docs.google.com/spreadsheets/d/1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM/edit?usp=sharing"
-              target="_blank" 
-              rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-2 bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 rounded-xl text-xs font-semibold shadow-xs transition-all"
-              title="Buka Google Sheet Stok Ranura Hijab & Rosal"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-purple-600" />
-              <span>Sheet Hijab & Rosal</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
         </div>
       </div>
 
@@ -1184,7 +1074,7 @@ export default function InventoryManager({
                     statusBadge = 'bg-rose-50 text-rose-600 border border-rose-100';
                   }
 
-                  const isHijabOrRosal = item.sourceSheetId === '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' ||
+                  const isHijabOrRosal = (item as any).sourceKey === 'hijab' ||
                                          item.category?.toLowerCase().includes('rosal') ||
                                          item.category?.toLowerCase().includes('hijab') ||
                                          item.category?.toLowerCase().includes('outer');
@@ -1345,20 +1235,15 @@ export default function InventoryManager({
                 >
                   {inventory.length > 0 ? (
                     <>
-                      <optgroup label={`🏊 Ranura Swimwear (${swimwearCount} Produk)`}>
-                        {inventory.filter(i => i.sourceSheetId === '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA' || (!i.category?.toLowerCase().includes('rosal') && !i.category?.toLowerCase().includes('hijab') && !i.category?.toLowerCase().includes('outer'))).map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} (Stok: {item.stock} pcs)
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label={`🧕 Ranura Hijab & Rosal Madani (${hijabCount} Produk)`}>
-                        {inventory.filter(i => i.sourceSheetId === '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' || i.category?.toLowerCase().includes('rosal') || i.category?.toLowerCase().includes('hijab') || i.category?.toLowerCase().includes('outer')).map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name} (Stok: {item.stock} pcs)
-                          </option>
-                        ))}
-                      </optgroup>
+                      {Array.from(new Set(inventory.map((i: any) => i.sourceSheetName || 'Ranura Swimwear'))).map((namaMaster) => (
+                        <optgroup key={namaMaster} label={`${namaMaster} (${inventory.filter((i: any) => (i.sourceSheetName || 'Ranura Swimwear') === namaMaster).length} Produk)`}>
+                          {inventory.filter((i: any) => (i.sourceSheetName || 'Ranura Swimwear') === namaMaster).map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} (Stok: {item.stock} pcs)
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
                     </>
                   ) : (
                     <option value="">Belum ada produk aktif</option>
@@ -1374,7 +1259,7 @@ export default function InventoryManager({
                         <span className="font-mono text-slate-600">{selectedProductItem.sku}</span>
                         <span>•</span>
                         <span className={`font-semibold ${
-                          selectedProductItem.sourceSheetId === '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM' || selectedProductItem.category?.toLowerCase().includes('rosal') || selectedProductItem.category?.toLowerCase().includes('hijab')
+                          (selectedProductItem as any).sourceKey === 'hijab' || selectedProductItem.category?.toLowerCase().includes('rosal') || selectedProductItem.category?.toLowerCase().includes('hijab')
                             ? 'text-purple-600'
                             : 'text-blue-600'
                         }`}>
@@ -1543,6 +1428,7 @@ export default function InventoryManager({
               <button
                 type="submit"
                 id="btn-save-transaction"
+                disabled={isSavingTransaction}
                 className={`w-full flex items-center justify-center gap-2 py-2.5 text-white text-xs font-bold rounded-xl shadow-lg transition-all cursor-pointer ${
                   transactionType === 'in'
                     ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-100'
@@ -1552,7 +1438,7 @@ export default function InventoryManager({
                 }`}
               >
                 <Plus className="h-4 w-4" />
-                {transactionType === 'in' ? 'Simpan Barang Masuk' : transactionType === 'out' ? 'Simpan Barang Keluar' : 'Atur Stok Awal'}
+                {isSavingTransaction ? 'Menulis ke Google Sheet...' : transactionType === 'in' ? 'Simpan Barang Masuk' : transactionType === 'out' ? 'Simpan Barang Keluar' : 'Atur Stok Awal'}
               </button>
             </form>
           </div>
