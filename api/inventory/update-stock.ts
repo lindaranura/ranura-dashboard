@@ -11,8 +11,8 @@ import {
   penandaRef,
   rencanaTulis,
   sudahAdaRef,
-  tokenValid,
 } from './_master.js';
+import { sesiAtauTokenValid } from '../_auth.js';
 
 // Barang masuk/keluar dari dashboard -> baris baru di tab
 // "Barang Masuk/Keluar [Hijab] <Bulan Tahun>" Sheet master produknya
@@ -79,8 +79,8 @@ export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
-  if (!tokenValid(req)) {
-    return res.status(401).json({ error: 'Token dashboard tidak valid. Mutasi stok hanya untuk pemegang token dashboard.' });
+  if (!sesiAtauTokenValid(req)) {
+    return res.status(401).json({ error: 'Belum masuk. Mutasi stok hanya untuk yang sudah login dashboard atau pemegang token dashboard.' });
   }
 
   try {

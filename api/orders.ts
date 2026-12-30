@@ -10,12 +10,12 @@
 // Bentuk JSON mengikuti pemetaan fetchBotOrders di src/App.tsx.
 //
 // KEAMANAN: endpoint ini mengembalikan data pelanggan (nama, produk,
-// nomor order), jadi wajib token. Server memeriksa header
-// x-dashboard-token (atau Authorization: Bearer ...) terhadap env
-// DASHBOARD_TOKEN. Env belum diatur / token salah -> 401 tanpa data
-// (fail closed). Set DASHBOARD_TOKEN di Vercel SEBELUM merge/deploy
-// perubahan ini, kalau tidak dashboard akan kosong (401 terus).
-import { timingSafeEqual } from 'node:crypto';
+// nomor order), jadi wajib masuk. Server menerima sesi login
+// nama pengguna + kata sandi (cookie httpOnly, lihat api/_auth.ts)
+// ATAU token dashboard lama (header x-dashboard-token / Bearer terhadap
+// env DASHBOARD_TOKEN) sebagai jalur cadangan tim. Keduanya tidak ada /
+// salah -> 401 tanpa data (fail closed).
+import { sesiAtauTokenValid } from './_auth.js';
 
 const BULAN_ID = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -233,23 +233,6 @@ async function fetchTab(spreadsheetId: string, tabName: string): Promise<Pesanan
   return hasil;
 }
 
-function tokenSama(diberikan: string, diharapkan: string): boolean {
-  const a = Buffer.from(diberikan);
-  const b = Buffer.from(diharapkan);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
-function tokenDariRequest(req: any): string {
-  const header = req.headers?.['x-dashboard-token'];
-  if (typeof header === 'string' && header.trim()) return header.trim();
-  const auth = req.headers?.authorization;
-  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim();
-  }
-  return '';
-}
-
 // CORS hanya untuk origin dashboard sendiri (same-origin). Origin lain
 // tidak diberi Access-Control-Allow-Origin sama sekali.
 function pasangCorsSameOrigin(req: any, res: any) {
@@ -279,10 +262,8 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method tidak didukung' });
   }
 
-  const tokenEnv = process.env.DASHBOARD_TOKEN || '';
-  const tokenReq = tokenDariRequest(req);
-  if (!tokenEnv || !tokenReq || !tokenSama(tokenReq, tokenEnv)) {
-    return res.status(401).json({ error: 'Token dashboard tidak valid' });
+  if (!sesiAtauTokenValid(req)) {
+    return res.status(401).json({ error: 'Belum masuk. Login dashboard atau token dashboard tidak valid.' });
   }
 
   const spreadsheetId = process.env.ORDER_SPREADSHEET_ID || process.env.SPREADSHEET_ID;
