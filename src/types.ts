@@ -76,6 +76,9 @@ export interface ProductionItem {
   buyPrice?: number;
   sellPrice?: number;
   sourceSheetId?: string;
+  sourceKey?: string;
+  sourceSheetName?: string;
+  activeMonth?: string;
 }
 
 export interface AnalyticsSummary {

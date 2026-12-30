@@ -1,64 +1,51 @@
 import REAL_PRODUCTION_DATA from '../../src/data/realProductionItems.json' with { type: 'json' };
+import { MasterStok, cariMaster, namaTab, parseMasterStok, resolvePeriode } from './_master.js';
 
-// ID dari env bila terisi; literal lama hanya fallback (temuan lama, di luar cakupan).
-const SWIMWEAR_ID = process.env.STOCK_SWIMWEAR_SPREADSHEET_ID || '19oOIWUVLd8UiVkG8BgOI2YG1cbCsQ_Wx_EWJ3Ujo2pA';
-const HIJAB_ID = process.env.STOCK_HIJAB_SPREADSHEET_ID || '1dJUmz5-vh8DhSV60PVMV3bjix-TmyEtJZSQzSPv3zLM';
+// Stok Barang dari banyak Sheet master (env STOCK_MASTER_SHEETS; lihat
+// _master.ts). Periode katalog dihitung ulang tiap request menurut
+// Asia/Jakarta, jadi polling 45 detik melewati pergantian bulan langsung
+// membaca tab bulan baru. Tab bulan baru belum ada -> warning per sumber
+// bernama tab-nya; stok bulan lama tidak disajikan seolah terkini.
 
-
-const BULAN_ID = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-
-// Periode katalog "Bulan Tahun" menurut Asia/Jakarta, digeser `geser` bulan.
-function periodeJakarta(geser = 0): string {
-  const bagian = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: 'numeric' }).formatToParts(new Date());
-  const tahun = Number(bagian.find((p) => p.type === 'year')?.value);
-  const bulan = Number(bagian.find((p) => p.type === 'month')?.value);
-  const idx = bulan - 1 + geser;
-  return `${BULAN_ID[((idx % 12) + 12) % 12]} ${tahun + Math.floor(idx / 12)}`;
-}
-
-// 'default'/'all'/kosong -> bulan berjalan Jakarta (bukan bulan tetap).
-// "Desember 2026" dipakai apa adanya; nama bulan saja -> tahun berjalan.
-function resolvePeriode(param?: string): string {
-  const p = (param || '').trim();
-  if (!p || p === 'default' || p === 'all') return periodeJakarta(0);
-  const m = p.match(/^([A-Za-z]+)\s+(\d{4})$/);
-  if (m && BULAN_ID.some((b) => b.toLowerCase() === m[1].toLowerCase())) {
-    const nama = BULAN_ID.find((b) => b.toLowerCase() === m[1].toLowerCase());
-    return `${nama} ${m[2]}`;
+function kategoriDariNama(master: MasterStok, name: string): string {
+  const n = name.toLowerCase();
+  if (master.key === 'hijab' || master.katalogPrefix.toLowerCase().includes('hijab')) {
+    if (n.includes('rosal')) return 'Rompi Sholat Rosal';
+    if (n.includes('outer') || n.includes('murih')) return 'Ranura Outer & Hijab';
+    return 'Ranura Hijab';
   }
-  const namaSaja = BULAN_ID.find((b) => b.toLowerCase() === p.toLowerCase());
-  if (namaSaja) return `${namaSaja} ${periodeJakarta(0).split(' ')[1]}`;
-  return periodeJakarta(0);
+  if (n.includes('kids')) return 'Baju Renang Anak';
+  if (n.includes('female')) return 'Baju Renang Muslimah';
+  if (n.includes('male')) return 'Baju Renang Pria';
+  if (n.includes('proswim')) return 'Ranura Proswim';
+  return 'Baju Renang Ranura';
 }
 
-async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
-  const isHijab = sheetId === HIJAB_ID;
-  
-  const periode = resolvePeriode(monthParam);
-  const tabName = isHijab
-    ? `Katalog Barang Hijab ${periode}`
-    : `Katalog Barang ${periode}`;
-
-  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?sheet=${encodeURIComponent(tabName)}&tqx=out:json`;
+async function fetchMaster(master: MasterStok, periode: string) {
+  const tabName = namaTab(master, 'katalog', periode);
+  const url = `https://docs.google.com/spreadsheets/d/${master.spreadsheetId}/gviz/tq?sheet=${encodeURIComponent(tabName)}&tqx=out:json`;
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${tabName}`);
+  if (!res.ok) throw new Error(`Tab "${tabName}" HTTP ${res.status}`);
   const text = await res.text();
   const jsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
   const data = JSON.parse(jsonStr);
-  // Tab belum ada / GViz error: jangan diam-diam mengembalikan snapshot lama.
   if (data.status === 'error' || !data.table) {
     const pesan = data.errors?.[0]?.detailed_message || data.errors?.[0]?.message || 'tab tidak ditemukan';
-    throw new Error(`Tab "${tabName}" gagal dibaca: ${pesan}`);
+    throw new Error(`Tab "${tabName}" gagal dibaca: ${pesan}. Buat tab katalog ${periode} di Sheet master ini bila belum ada.`);
   }
   const rows = data.table?.rows || [];
 
-  // Base map from all 313 products filtered by sheet
+  // Produk dasar lama hanya untuk master yang ID-nya cocok; master baru dari
+  // env mulai dari baris katalognya sendiri.
   const baseItems: any[] = JSON.parse(JSON.stringify(REAL_PRODUCTION_DATA));
-  const sheetItems = baseItems.filter(i => i.sourceSheetId === sheetId);
   const itemsMap = new Map<string, any>();
-  sheetItems.forEach(it => {
-    itemsMap.set(it.name.trim().toUpperCase(), it);
-  });
+  baseItems
+    .filter((i) => i.sourceSheetId === master.spreadsheetId)
+    .forEach((it) => {
+      it.sourceKey = master.key;
+      it.sourceSheetName = master.nama;
+      itemsMap.set(it.name.trim().toUpperCase(), it);
+    });
 
   for (let i = 0; i < rows.length; i++) {
     const c = rows[i]?.c || [];
@@ -69,7 +56,7 @@ async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
     const initialStock = Number(c[2]?.v) || 0;
     const stockIn = Number(c[3]?.v) || 0;
     const stockOut = Number(c[4]?.v) || 0;
-    const stock = Number(c[5]?.v) || 0;
+    const stock = Number(c[5]?.v) || 0; // kolom F STOK AKHIR
     const buyPrice = Math.round(Number(c[6]?.v) || 0);
     const sellPrice = Math.round(Number(c[8]?.v) || 0);
 
@@ -83,30 +70,18 @@ async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
       if (sellPrice > 0) existing.sellPrice = sellPrice;
       existing.status = stock > 15 ? 'optimal' : stock > 5 ? 'warning' : 'critical';
       existing.activeMonth = tabName;
+      existing.sourceKey = master.key;
+      existing.sourceSheetName = master.nama;
     } else {
       let sku = c[0]?.v ? String(c[0].v).trim() : name;
-      if (!sku || ['januari','februari','maret','april','mei','juni','juli','agustus','september','oktober','november','desember','bulan'].includes(sku.toLowerCase())) {
+      if (!sku || ['januari', 'februari', 'maret', 'april', 'mei', 'juni', 'juli', 'agustus', 'september', 'oktober', 'november', 'desember', 'bulan'].includes(sku.toLowerCase())) {
         sku = name;
       }
-
-      let category = "Pakaian Apung";
-      if (isHijab) {
-        if (name.toLowerCase().includes('rosal')) category = "Rompi Sholat Rosal";
-        else if (name.toLowerCase().includes('outer') || name.toLowerCase().includes('murih')) category = "Ranura Outer & Hijab";
-        else category = "Ranura Hijab";
-      } else {
-        if (name.toLowerCase().includes('kids')) category = "Baju Renang Anak";
-        else if (name.toLowerCase().includes('female')) category = "Baju Renang Muslimah";
-        else if (name.toLowerCase().includes('male')) category = "Baju Renang Pria";
-        else if (name.toLowerCase().includes('proswim')) category = "Ranura Proswim";
-        else category = "Baju Renang Ranura";
-      }
-
       itemsMap.set(key, {
-        id: `item-${sheetId.substring(0, 6)}-${itemsMap.size + 1}`,
+        id: `item-${master.key}-${itemsMap.size + 1}`,
         name,
         sku,
-        category,
+        category: kategoriDariNama(master, name),
         stock,
         reserved: 0,
         initialStock,
@@ -116,9 +91,10 @@ async function fetchFromGViz(sheetId: string, monthParam: string = 'default') {
         sellPrice,
         status: stock > 15 ? 'optimal' : stock > 5 ? 'warning' : 'critical',
         unit: 'pcs',
-        sourceSheetId: sheetId,
-        sourceSheetName: isHijab ? 'Ranura Hijab & Rosal' : 'Ranura Swimwear',
-        activeMonth: tabName
+        sourceKey: master.key,
+        sourceSheetId: master.spreadsheetId,
+        sourceSheetName: master.nama,
+        activeMonth: tabName,
       });
     }
   }
@@ -136,29 +112,33 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const requestedId = req.query?.id as string;
+    const requested = (req.query?.id as string) || 'all';
     const month = (req.query?.month as string) || 'default';
+    const periode = resolvePeriode(month);
+    const { masters, warnings: configWarnings } = parseMasterStok();
 
-    if (!requestedId || requestedId === 'all') {
-      const sumber = [
-        { nama: 'Ranura Swimwear', id: SWIMWEAR_ID },
-        { nama: 'Ranura Hijab & Rosal', id: HIJAB_ID },
-      ];
-      const hasil = await Promise.all(sumber.map(async (s) => {
-        try { return { nama: s.nama, items: await fetchFromGViz(s.id, month), error: null as string | null }; }
-        catch (e: any) { return { nama: s.nama, items: [] as any[], error: e?.message || String(e) }; }
-      }));
-      const warnings = hasil.filter(h => h.error).map(h => `${h.nama}: ${h.error}`);
-      const merged = hasil.flatMap(h => h.items);
-      const periode = resolvePeriode(month);
-      if (warnings.length === sumber.length) {
-        return res.status(502).json({ error: `Semua sumber stok gagal dibaca (${periode}).`, warnings, periode });
-      }
-      return res.status(200).json({ items: merged, warnings, periode, syncedAt: new Date().toISOString() });
-    } else {
-      const items = await fetchFromGViz(requestedId, month);
-      return res.status(200).json(items);
+    const terpilih = requested === 'all' || requested === 'default'
+      ? masters
+      : [cariMaster(masters, requested, requested)].filter(Boolean) as MasterStok[];
+    if (terpilih.length === 0) {
+      return res.status(400).json({ error: `Master stok "${requested}" tidak ada di konfigurasi env.`, periode });
     }
+
+    const hasil = await Promise.all(terpilih.map(async (m) => {
+      try {
+        return { master: m, tab: namaTab(m, 'katalog', periode), items: await fetchMaster(m, periode), error: null as string | null };
+      } catch (e: any) {
+        return { master: m, tab: namaTab(m, 'katalog', periode), items: [] as any[], error: e?.message || String(e) };
+      }
+    }));
+    const warnings = [...configWarnings, ...hasil.filter((h) => h.error).map((h) => `${h.master.nama}: ${h.error}`)];
+    const merged = hasil.flatMap((h) => h.items);
+    const sumber = hasil.map((h) => ({ key: h.master.key, nama: h.master.nama, tab: h.tab, ok: !h.error, jumlah: h.items.length }));
+
+    if (hasil.every((h) => h.error)) {
+      return res.status(502).json({ error: `Semua sumber stok gagal dibaca (${periode}).`, warnings, periode, sumber });
+    }
+    return res.status(200).json({ items: merged, warnings, periode, sumber, syncedAt: new Date().toISOString() });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
