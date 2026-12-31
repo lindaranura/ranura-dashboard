@@ -3,7 +3,7 @@
 import assert from 'node:assert';
 import { randomBytes, scryptSync } from 'node:crypto';
 import {
-  buatCookieSesi, cookieKeluar, kredensialValid, konfigurasiLogin,
+  buatCookieSesi, cookieKeluar, diagnostikEnvLogin, kredensialValid, konfigurasiLogin,
   sesiAtauTokenValid, sesiValid,
 } from '../api/_auth.js';
 
@@ -59,6 +59,23 @@ cek('token dashboard lama tetap diterima (tim tidak terkunci)', () => {
 });
 cek('keluar menghapus cookie', () => {
   assert.ok(cookieKeluar().includes('Max-Age=0'));
+});
+
+cek('diagnostik env lengkap semua true', () => {
+  assert.deepEqual(diagnostikEnvLogin(env), { usernameAda: true, hashAda: true, secretCukupPanjang: true });
+});
+cek('diagnostik env kosong semua false', () => {
+  assert.deepEqual(diagnostikEnvLogin({}), { usernameAda: false, hashAda: false, secretCukupPanjang: false });
+});
+cek('diagnostik menunjuk env yang kosong/pendek saja', () => {
+  assert.deepEqual(
+    diagnostikEnvLogin({ DASHBOARD_USERNAME: '  ', DASHBOARD_PASSWORD_HASH: hash, DASHBOARD_SESSION_SECRET: 'pendek' }),
+    { usernameAda: false, hashAda: true, secretCukupPanjang: false },
+  );
+  assert.deepEqual(
+    diagnostikEnvLogin({ ...env, DASHBOARD_PASSWORD_HASH: '' }),
+    { usernameAda: true, hashAda: false, secretCukupPanjang: true },
+  );
 });
 
 console.log(`\n${lulus} uji lulus`);
