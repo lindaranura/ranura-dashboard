@@ -1,11 +1,11 @@
 // POST /api/auth            { username, password } -> cookie sesi httpOnly
 // POST /api/auth?action=logout                      -> cookie dihapus
-// GET  /api/auth                                    -> { masuk, username?, terkonfigurasi }
+// GET  /api/auth                                    -> { masuk, username?, terkonfigurasi, diagnostik }
 //
 // Salah nama pengguna/kata sandi -> 401 pesan sama, tidak membocorkan
 // mana yang salah. Env login belum dipasang -> 503 pesan jujur
 // (fail closed: dashboard terkunci, bukan terbuka).
-import { buatCookieSesi, cookieKeluar, kredensialValid, konfigurasiLogin, sesiValid } from './_auth.js';
+import { buatCookieSesi, cookieKeluar, diagnostikEnvLogin, kredensialValid, konfigurasiLogin, sesiValid } from './_auth.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -17,6 +17,7 @@ export default async function handler(req: any, res: any) {
       masuk: !!username,
       username: username || undefined,
       terkonfigurasi: !!konfigurasiLogin(),
+      diagnostik: diagnostikEnvLogin(),
     });
   }
 

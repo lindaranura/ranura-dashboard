@@ -25,6 +25,17 @@ export function konfigurasiLogin(env: Env = process.env): { username: string; pa
   return { username, passwordHash, sessionSecret };
 }
 
+// Diagnostik env login (keputusan pemilik 31 Des 2026): boolean per env
+// saja, tanpa nilai dan tanpa panjang persis, supaya env mana yang
+// kosong/terlalu pendek bisa ditunjuk tanpa membocorkan rahasia.
+export function diagnostikEnvLogin(env: Env = process.env): { usernameAda: boolean; hashAda: boolean; secretCukupPanjang: boolean } {
+  return {
+    usernameAda: !!(env.DASHBOARD_USERNAME || '').trim(),
+    hashAda: !!(env.DASHBOARD_PASSWORD_HASH || '').trim(),
+    secretCukupPanjang: (env.DASHBOARD_SESSION_SECRET || '').length >= 32,
+  };
+}
+
 function samaKonstan(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);
